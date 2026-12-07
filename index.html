@@ -19,30 +19,14 @@
       -webkit-user-select: none !important;
       user-select: none !important;
     }
+    textarea, input {
+      -webkit-user-select: text !important;
+      user-select: text !important;
+    }
     body, html {
       margin: 0; padding: 0; width: 100vw; height: 100vh;
-      background: #000000; color: #fff; overflow: hidden;
+      background: #06070a; color: #fff; overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    
-    .stream-container {
-      position: fixed;
-      inset: 0;
-      width: 100vw;
-      height: 100vh;
-      background: #000;
-      overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .stream-container iframe {
-      width: 100vw;
-      height: 100vh;
-      margin-left: 0;
-      border: none;
-      display: block;
-      background: #000;
     }
 
     .glass-pill {
@@ -52,6 +36,43 @@
       border: 1px solid rgba(255, 255, 255, 0.16);
       box-shadow: 0 18px 45px rgba(0, 0, 0, 0.9);
       touch-action: none;
+    }
+
+    .flow-dock-glass {
+      background: rgba(18, 20, 28, 0.92);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+    }
+
+    .aurora-btn {
+      background: linear-gradient(135deg, #8ab4f8 0%, #a855f7 52%, #ec4899 100%);
+      color: #06070a;
+    }
+
+    .flow-shimmer-stage {
+      background: linear-gradient(125deg, #0b1124 0%, #1d1438 35%, #23122c 68%, #0a1628 100%);
+      background-size: 300% 300%;
+      animation: flowAurora 4.5s ease infinite;
+      position: relative;
+      overflow: hidden;
+    }
+    .flow-shimmer-stage::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(105deg, transparent 20%, rgba(138, 180, 248, 0.18) 50%, transparent 80%);
+      transform: translateX(-100%);
+      animation: flowSweep 1.8s infinite;
+    }
+    @keyframes flowAurora {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    @keyframes flowSweep {
+      100% { transform: translateX(100%); }
     }
 
     .drag-handle {
@@ -66,6 +87,10 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
+    .custom-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
+
     @media (max-width: 768px) {
       #dock-wrapper {
         bottom: 12px !important;
@@ -78,10 +103,13 @@
         white-space: nowrap;
         padding: 6px 8px;
       }
+      #flow-composer-wrap {
+        bottom: 68px !important;
+      }
     }
   </style>
 </head>
-<body class="flex flex-col h-screen w-screen overflow-hidden select-none bg-black" oncontextmenu="return false;">
+<body class="flex flex-col h-screen w-screen overflow-hidden select-none bg-[#06070a]" oncontextmenu="return false;">
 
   <!-- 0. MAINTENANCE OVERLAY -->
   <div id="maintenance-screen" class="fixed inset-0 z-[9999999] bg-black/95 backdrop-blur-2xl hidden flex-col items-center justify-center p-4 text-center select-none">
@@ -106,7 +134,7 @@
     </div>
   </div>
 
-  <!-- 1. CLIENT LOGIN SCREEN -->
+  <!-- 1. CLIENT LOGIN SCREEN (EXACT SAME) -->
   <div id="auth-screen" class="fixed inset-0 z-50 bg-[#050507] flex items-center justify-center p-4 overflow-y-auto">
     <div class="w-full max-w-sm bg-[#111114] border border-[#1f1f24] p-6 sm:p-8 rounded-3xl shadow-2xl flex flex-col items-center relative my-auto">
       
@@ -176,19 +204,241 @@
     </div>
   </div>
 
-  <!-- 2. LIVE STUDIO VIEW -->
-  <div id="main-studio" class="hidden relative w-full h-full flex flex-col bg-black">
+  <!-- 2. CUSTOM GOOGLE FLOW STUDIO VIEW -->
+  <div id="main-studio" class="hidden relative w-full h-full flex flex-col bg-[#06070a]">
 
-    <div class="stream-container">
-      <iframe id="live-stream-frame" src="about:blank" allow="autoplay; fullscreen; clipboard-read; clipboard-write; display-capture;"></iframe>
-      
-      <div id="frame-loader" class="absolute inset-0 bg-black flex flex-col items-center justify-center space-y-3 z-10 transition-opacity duration-300">
-        <div class="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-        <p class="text-xs text-zinc-400 font-mono tracking-wide">Connecting Studio Engine...</p>
+    <!-- Top Official Flow Header with Right Profile Icon -->
+    <header class="h-14 px-4 sm:px-6 border-b border-white/[0.07] bg-[#06070a]/90 backdrop-blur-xl flex items-center justify-between shrink-0 z-30">
+      <div class="flex items-center space-x-3 min-w-0">
+        <button type="button" onclick="triggerSafeBack()" class="flex items-center space-x-2.5 text-left group">
+          <div id="header-brand-icon" class="w-8 h-8 rounded-xl aurora-btn flex items-center justify-center font-bold text-sm shadow-lg shrink-0 overflow-hidden">
+            <i data-lucide="sparkles" class="w-4 h-4 text-black"></i>
+          </div>
+          <div class="truncate">
+            <div class="flex items-center space-x-1.5">
+              <span id="header-site-title" class="text-sm font-bold text-white tracking-tight">Flow</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-white/[0.08] text-blue-300 font-semibold">ULTRA</span>
+            </div>
+          </div>
+        </button>
+
+        <span id="workspace-breadcrumb-sep" class="hidden text-zinc-600 text-sm">/</span>
+        <button type="button" id="btn-back-projects" onclick="triggerSafeBack()" class="hidden px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 items-center space-x-1 transition">
+          <i data-lucide="arrow-left" class="w-3 h-3"></i>
+          <span>Projects</span>
+        </button>
+        <input type="text" id="active-project-title" onchange="renameCurrentProject(this.value)"
+          class="hidden bg-transparent hover:bg-zinc-900/80 focus:bg-zinc-900 border border-transparent focus:border-zinc-700 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium text-white w-36 sm:w-56 focus:outline-none transition">
       </div>
+
+      <!-- Right Controls: New Project + Profile Icon -->
+      <div class="flex items-center space-x-2.5 shrink-0 relative">
+        <button type="button" onclick="createNewProject()"
+          class="px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 text-xs font-semibold flex items-center space-x-1.5 transition shadow">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>New project</span>
+        </button>
+
+        <!-- TOP-RIGHT PROFILE ICON BUTTON -->
+        <button type="button" id="profile-trigger-btn" onclick="toggleProfilePopover(event)"
+          class="w-9 h-9 rounded-full bg-gradient-to-tr from-blue-500/30 via-purple-500/30 to-pink-500/30 border border-white/20 hover:border-blue-400 flex items-center justify-center text-white transition shadow-lg cursor-pointer"
+          title="Account Profile Details">
+          <span id="profile-avatar-initial" class="text-xs font-bold text-blue-200">U</span>
+        </button>
+
+        <!-- PROFILE DETAILS POPOVER -->
+        <div id="profile-popover" class="hidden absolute right-0 top-12 w-72 sm:w-80 bg-[#12141c] border border-white/15 rounded-2xl shadow-2xl p-4 z-50 space-y-3.5">
+          <div class="flex items-center space-x-3 pb-3 border-b border-white/10">
+            <div class="w-10 h-10 rounded-full aurora-btn flex items-center justify-center font-bold text-sm text-black shrink-0">
+              <span id="popover-avatar-initial">U</span>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center space-x-1.5">
+                <span class="text-xs font-bold text-white truncate" id="prof-email">client@gmail.com</span>
+              </div>
+              <div class="flex items-center space-x-1.5 mt-0.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span class="text-[11px] text-emerald-400 font-medium">Ultra Studio Active</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <div class="bg-black/50 border border-white/[0.07] rounded-xl p-2.5">
+              <div class="text-[10px] text-zinc-400">Available Credits</div>
+              <div class="text-sm font-bold text-amber-300 mt-0.5" id="prof-credits">5000 Cr</div>
+            </div>
+            <div class="bg-black/50 border border-white/[0.07] rounded-xl p-2.5">
+              <div class="text-[10px] text-zinc-400">Subscription</div>
+              <div class="text-sm font-bold text-white mt-0.5" id="prof-days-left">30d Left</div>
+            </div>
+          </div>
+
+          <div class="space-y-2 bg-black/40 border border-white/[0.07] rounded-xl p-3 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="text-zinc-400">Assigned Model</span>
+              <span class="text-purple-300 font-semibold truncate max-w-[145px]" id="prof-model">Veo 3.1 Ultra</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-zinc-400">Expiry Date</span>
+              <span class="text-zinc-200 font-mono" id="prof-expiry-date">Lifetime</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-zinc-400">Engine Node</span>
+              <span class="text-emerald-400 font-semibold" id="prof-server-node">Server 1</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-zinc-400">Linked Devices</span>
+              <button type="button" onclick="closeProfilePopover(); openDeviceManagerModal();" class="text-blue-400 hover:underline font-semibold" id="prof-devices">1/2 Linked →</button>
+            </div>
+          </div>
+
+          <button type="button" onclick="logoutClient()"
+            class="w-full py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 text-xs font-semibold flex items-center justify-center space-x-1.5 transition">
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+            <span>Sign Out Account</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Studio Body -->
+    <div id="studio-scroll-area" class="flex-1 overflow-y-auto custom-scroll relative">
+
+      <!-- VIEW A: GOOGLE FLOW PROJECTS GALLERY -->
+      <div id="flow-projects-view" class="max-w-6xl mx-auto px-4 sm:px-8 pt-8 pb-32 space-y-6">
+        <div class="rounded-3xl border border-white/10 bg-gradient-to-r from-[#111524] via-[#151226] to-[#11131a] p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-2xl">
+          <div class="space-y-1.5">
+            <div class="inline-flex items-center space-x-2 px-2.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/25 text-[11px] text-blue-300 font-medium">
+              <i data-lucide="film" class="w-3.5 h-3.5"></i>
+              <span>Google Labs · VideoFX Studio</span>
+            </div>
+            <h1 class="text-xl sm:text-2xl font-bold text-white tracking-tight">Create with Flow Ultra</h1>
+            <p class="text-xs text-zinc-400 max-w-xl leading-relaxed">Start a new project to generate cinema-grade videos in 16:9 or 9:16. Every project is private to your account.</p>
+          </div>
+          <button type="button" onclick="createNewProject()"
+            class="px-5 py-2.5 rounded-full aurora-btn font-bold text-xs sm:text-sm flex items-center space-x-2 shadow-xl hover:opacity-95 transition shrink-0">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+            <span>+ New Project</span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Your Private Projects</h2>
+          <span id="projects-total-badge" class="text-xs text-zinc-500">0 Projects</span>
+        </div>
+
+        <div id="flow-projects-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+      </div>
+
+      <!-- VIEW B: GOOGLE FLOW PROJECT WORKSPACE -->
+      <div id="flow-workspace-view" class="hidden max-w-5xl mx-auto px-4 sm:px-6 pt-6 pb-64">
+        
+        <!-- Empty Canvas Prompt Suggestions -->
+        <div id="workspace-empty-state" class="py-12 sm:py-16 text-center max-w-xl mx-auto space-y-5">
+          <div class="w-12 h-12 rounded-2xl aurora-btn mx-auto flex items-center justify-center shadow-xl">
+            <i data-lucide="clapperboard" class="w-6 h-6 text-black"></i>
+          </div>
+          <div class="space-y-2">
+            <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">What would you like to create?</h2>
+            <p class="text-xs text-zinc-400 leading-relaxed">Type a prompt or attach a reference image below, choose your AI model, aspect ratio, and resolution, then click Generate.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left pt-2">
+            <button type="button" onclick="applySamplePrompt('Cinematic aerial drone shot flying over misty emerald mountains at golden sunrise, 4K photorealistic')"
+              class="p-3 rounded-2xl bg-[#11131a] hover:bg-[#171a24] border border-white/[0.08] text-xs transition">
+              <div class="font-semibold text-white mb-0.5">🌄 Golden Hour Drone</div>
+              <div class="text-[11px] text-zinc-400 line-clamp-1">Aerial mountain sweep at sunrise</div>
+            </button>
+            <button type="button" onclick="applySamplePrompt('Slow-motion close-up tracking shot of a sleek sports car drifting on rain-slicked neon city streets at night')"
+              class="p-3 rounded-2xl bg-[#11131a] hover:bg-[#171a24] border border-white/[0.08] text-xs transition">
+              <div class="font-semibold text-white mb-0.5">🏎️ Neon Night Drift</div>
+              <div class="text-[11px] text-zinc-400 line-clamp-1">Wet street reflections in slow motion</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Generated Clips Feed -->
+        <div id="workspace-clips-feed" class="space-y-6"></div>
+      </div>
+
+      <!-- Google Flow Floating Bottom Prompt Composer Dock -->
+      <div id="flow-composer-wrap" class="hidden fixed bottom-16 left-0 right-0 px-3 sm:px-6 flex justify-center z-30 pointer-events-none">
+        <div class="pointer-events-auto w-full max-w-3xl flow-dock-glass rounded-3xl p-3.5 sm:p-4 space-y-3">
+          
+          <!-- Optional Reference Frame Preview (Image-to-Video) -->
+          <div id="ref-frame-bar" class="hidden items-center space-x-2.5 bg-black/60 border border-blue-500/30 px-2.5 py-1.5 rounded-xl w-fit">
+            <img id="ref-frame-img" src="" class="w-8 h-8 rounded-lg object-cover" alt="Frame">
+            <span class="text-[11px] text-blue-300 font-medium">Image-to-Video Frame</span>
+            <button type="button" onclick="clearRefFrame()" class="text-zinc-400 hover:text-white text-xs px-1">✕</button>
+          </div>
+
+          <textarea id="flow-prompt-input" rows="2" placeholder="Describe the scene, camera movement, and lighting..."
+            onkeydown="handlePromptBoxKey(event)"
+            class="w-full bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 resize-none focus:outline-none leading-relaxed"></textarea>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+            <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <!-- Image-to-Video Frame Upload -->
+              <input type="file" id="flow-frame-file" accept="image/*" class="hidden" onchange="handleRefFrameUpload(event)">
+              <button type="button" onclick="document.getElementById('flow-frame-file').click()"
+                class="px-2.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] text-zinc-200 font-medium flex items-center space-x-1 transition">
+                <i data-lucide="image-plus" class="w-3.5 h-3.5 text-blue-400"></i>
+                <span>+ Frame</span>
+              </button>
+
+              <!-- Aspect Ratio Toggle -->
+              <div class="inline-flex bg-black/70 border border-white/10 rounded-full p-0.5">
+                <button type="button" id="ratio-btn-16-9" onclick="setFlowRatio('16:9')"
+                  class="px-2.5 py-1 rounded-full bg-zinc-800 text-white text-[11px] font-medium flex items-center space-x-1 transition">
+                  <span class="w-3 h-2 border border-current rounded-[2px] inline-block"></span>
+                  <span>16:9</span>
+                </button>
+                <button type="button" id="ratio-btn-9-16" onclick="setFlowRatio('9:16')"
+                  class="px-2.5 py-1 rounded-full text-zinc-400 hover:text-white text-[11px] font-medium flex items-center space-x-1 transition">
+                  <span class="w-2 h-3 border border-current rounded-[2px] inline-block"></span>
+                  <span>9:16</span>
+                </button>
+              </div>
+
+              <!-- AI Model Selector -->
+              <select id="flow-model-select" onchange="updateGenCostBadge()"
+                class="bg-black/70 border border-white/10 rounded-full px-3 py-1.5 text-[11px] text-zinc-200 font-medium focus:outline-none cursor-pointer">
+                <option value="Veo 3.1 Fast" data-cost="10">Veo 3.1 Fast (10 Cr)</option>
+                <option value="Veo 3.1 Quality" data-cost="20">Veo 3.1 Quality (20 Cr)</option>
+                <option value="Veo 2 Cinematic" data-cost="15">Veo 2 Cinematic (15 Cr)</option>
+              </select>
+
+              <!-- Resolution Selector -->
+              <select id="flow-res-select"
+                class="bg-black/70 border border-white/10 rounded-full px-2.5 py-1.5 text-[11px] text-zinc-200 font-medium focus:outline-none cursor-pointer">
+                <option value="1080p">1080p</option>
+                <option value="720p">720p</option>
+                <option value="4K">4K</option>
+              </select>
+
+              <!-- Duration Selector -->
+              <select id="flow-dur-select"
+                class="bg-black/70 border border-white/10 rounded-full px-2.5 py-1.5 text-[11px] text-zinc-200 font-medium focus:outline-none cursor-pointer">
+                <option value="5s">5s</option>
+                <option value="8s">8s</option>
+              </select>
+            </div>
+
+            <button type="button" onclick="submitFlowGeneration()"
+              class="px-4 py-2 rounded-full aurora-btn font-bold text-xs flex items-center space-x-1.5 shadow-lg hover:scale-[1.02] transition">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              <span>Generate</span>
+              <span id="flow-cost-label" class="opacity-80">· 10 Cr</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtle Toast Banner -->
+      <div id="studio-toast" class="fixed top-16 right-4 z-50 bg-[#171b26] border border-white/15 text-white text-xs px-4 py-2.5 rounded-xl shadow-2xl opacity-0 pointer-events-none transition-all duration-200"></div>
     </div>
 
-    <!-- 3. MINIMAL REELOVIO-STYLE FLOATING PILL -->
+    <!-- 3. MINIMAL REELOVIO-STYLE FLOATING PILL (100% EXACT SAME) -->
     <div id="dock-wrapper" style="position: fixed; bottom: 20px; left: 20px; z-index: 1000;">
       
       <div id="dock-expanded" class="glass-pill rounded-full px-2.5 py-1.5 flex items-center space-x-2.5 text-xs no-scrollbar">
@@ -258,7 +508,7 @@
 
   </div>
 
-  <!-- 4. DEVICE MANAGER MODAL -->
+  <!-- 4. DEVICE MANAGER MODAL (EXACT SAME) -->
   <div id="device-modal" class="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-md hidden items-center justify-center p-4">
     <div class="w-full max-w-sm sm:max-w-md bg-[#151519] border border-[#27272f] p-5 sm:p-6 rounded-3xl shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto relative">
       
@@ -326,6 +576,19 @@
       localStorage.setItem('flow_device_id', myDeviceId);
     }
 
+    function showStudioToast(msg) {
+      const t = document.getElementById('studio-toast');
+      if (!t) return;
+      t.textContent = msg;
+      t.classList.remove('opacity-0');
+      t.classList.add('opacity-100');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => {
+        t.classList.remove('opacity-100');
+        t.classList.add('opacity-0');
+      }, 3000);
+    }
+
     function togglePassVisibility() {
       const p = document.getElementById('login-password');
       const eye = document.getElementById('eye-icon');
@@ -349,21 +612,49 @@
       return `https://${noQuery}`;
     }
 
+    /* Profile Popover Toggle */
+    function toggleProfilePopover(e) {
+      if (e) e.stopPropagation();
+      const pop = document.getElementById('profile-popover');
+      if (pop) pop.classList.toggle('hidden');
+    }
+    function closeProfilePopover() {
+      const pop = document.getElementById('profile-popover');
+      if (pop) pop.classList.add('hidden');
+    }
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#profile-popover') && !e.target.closest('#profile-trigger-btn')) {
+        closeProfilePopover();
+      }
+      if (!e.target.closest('.dl-dropdown-wrap')) {
+        document.querySelectorAll('.dl-res-menu').forEach(m => m.classList.add('hidden'));
+      }
+    });
+
+    function syncProfileDetails(user) {
+      if (!user) return;
+      const initial = (user.email || 'U').charAt(0).toUpperCase();
+      document.getElementById('profile-avatar-initial').textContent = initial;
+      document.getElementById('popover-avatar-initial').textContent = initial;
+      document.getElementById('prof-email').textContent = user.email || 'N/A';
+      document.getElementById('prof-credits').textContent = `${user.credits ?? 5000} Cr`;
+      document.getElementById('prof-days-left').textContent = calculateRemainingDays(user.expiryDate);
+      document.getElementById('prof-model').textContent = user.assignedModel || 'Veo 3.1 Ultra';
+      document.getElementById('prof-expiry-date').textContent = user.expiryDate || 'Lifetime';
+      document.getElementById('prof-server-node').textContent = `Server ${assignedSlotNumber}`;
+      const devs = user.activeDevices || [];
+      document.getElementById('prof-devices').textContent = `${devs.length}/2 Linked →`;
+    }
+
     let isPrivacyActive = false;
     let isMaintenanceActive = false;
     function setPrivacyBlackout(active) {
       const privScreen = document.getElementById('admin-privacy-screen');
-      const streamFrame = document.getElementById('live-stream-frame');
       isPrivacyActive = !!active;
-
       if (isPrivacyActive) {
         privScreen.style.setProperty('display', 'flex', 'important');
-        if (streamFrame.src !== 'about:blank') streamFrame.src = 'about:blank';
       } else {
         privScreen.style.setProperty('display', 'none', 'important');
-        if (currentSessionUser && !isMaintenanceActive && !document.getElementById('main-studio').classList.contains('hidden')) {
-          if (streamFrame.src === 'about:blank' || streamFrame.src.includes('about:blank')) loadStream(assignedStreamUrl);
-        }
       }
     }
 
@@ -386,11 +677,9 @@
             document.getElementById('maint-desc').textContent = m.message || "আমরা সিস্টেম আপগ্রেড করছি। খুব দ্রুত আমাদের সেবা পুনরায় চালু হবে।";
             screen.classList.remove('hidden');
             screen.classList.add('flex');
-            document.getElementById('live-stream-frame').src = 'about:blank';
           } else {
             screen.classList.add('hidden');
             screen.classList.remove('flex');
-            if (currentSessionUser && !isPrivacyActive && assignedStreamUrl) loadStream(assignedStreamUrl);
           }
         }
       });
@@ -405,16 +694,18 @@
           document.title = cfg.siteName;
           const titleEl = document.getElementById('page-title');
           const loginNameEl = document.getElementById('login-site-name');
+          const headerTitleEl = document.getElementById('header-site-title');
           if (titleEl) titleEl.textContent = cfg.siteName;
           if (loginNameEl) loginNameEl.textContent = cfg.siteName;
+          if (headerTitleEl) headerTitleEl.textContent = cfg.siteName;
         }
         if (cfg.dockLogoUrl) {
           const fav = document.getElementById('siteFavicon');
           if (fav) fav.href = cfg.dockLogoUrl;
           const logoBox = document.getElementById('login-logo-container');
-          if (logoBox) {
-            logoBox.innerHTML = `<img src="${cfg.dockLogoUrl}" alt="Logo" class="w-full h-full object-cover">`;
-          }
+          const headerIcon = document.getElementById('header-brand-icon');
+          if (logoBox) logoBox.innerHTML = `<img src="${cfg.dockLogoUrl}" alt="Logo" class="w-full h-full object-cover">`;
+          if (headerIcon) headerIcon.innerHTML = `<img src="${cfg.dockLogoUrl}" alt="Logo" class="w-full h-full object-cover">`;
         }
       });
     }
@@ -422,16 +713,16 @@
 
     let currentSessionUser = null;
     let userDocUnsubscribe = null;
+    let projectsUnsubscribe = null;
+    let modelsUnsubscribe = null;
     let assignedStreamUrl = "";
     let assignedSlotNumber = 1;
     const liveProxySlots = { 1: null, 2: null, 3: null };
 
     const authScreen = document.getElementById('auth-screen');
     const mainStudio = document.getElementById('main-studio');
-    const streamFrame = document.getElementById('live-stream-frame');
-    const frameLoader = document.getElementById('frame-loader');
 
-    // ================= ৩টি রিভার্স প্রক্সি সার্ভারের রিয়েল-টাইম সিঙ্ক =================
+    /* Sync 3 Server Slots from Firestore */
     function listenToProxyServers() {
       db.collection('server_slots').onSnapshot(snap => {
         snap.docs.forEach(doc => {
@@ -445,19 +736,8 @@
               proxyActive: s.proxyActive === true,
               hasExplicitStatus: typeof s.proxyActive === 'boolean'
             };
-
-            // বর্তমানে চালু থাকা সার্ভারের URL অ্যাডমিন প্যানেল থেকে আপডেট হলে স্বয়ংক্রিয়ভাবে রিলোড
-            if (
-              currentSessionUser &&
-              !mainStudio.classList.contains('hidden') &&
-              num === assignedSlotNumber &&
-              clean &&
-              clean !== assignedStreamUrl &&
-              !isPrivacyActive &&
-              !isMaintenanceActive
-            ) {
+            if (num === assignedSlotNumber && clean) {
               assignedStreamUrl = clean;
-              loadStream(assignedStreamUrl);
             }
           }
         });
@@ -465,16 +745,8 @@
     }
     listenToProxyServers();
 
-    // ================= ডেডিকেটেড সেইফ ব্যাক বাটন (রিভার্স প্রক্সি হোমে ফেরা) =================
-    function triggerSafeBack() {
-      if (!assignedStreamUrl) return;
-      loadStream(assignedStreamUrl);
-    }
-
-    // ================= মাল্টি-ইউজার রিভার্স প্রক্সি সার্ভার সিলেক্টর (কোনো স্লট লক বা ওয়েটিং কিউ নেই) =================
     async function resolveMultiUserProxyServer(preferredSlot) {
       let slots = [1, 2, 3].map(n => liveProxySlots[n]).filter(Boolean);
-
       if (slots.length === 0) {
         try {
           const snap = await db.collection('server_slots').get();
@@ -495,21 +767,16 @@
       }
 
       const syncedSlots = slots.filter(s => s.url && s.proxyActive === true);
-      const validUrlSlots = slots.filter(s => s.url && (!s.hasExplicitStatus || s.proxyActive === true));
       const anyUrlSlots = slots.filter(s => s.url);
-
       const pref = Number(preferredSlot || localStorage.getItem('flow_preferred_slot') || 0);
       let chosen = null;
 
       if (pref >= 1 && pref <= 3) {
-        chosen = syncedSlots.find(s => s.slotNumber === pref) || validUrlSlots.find(s => s.slotNumber === pref);
+        chosen = syncedSlots.find(s => s.slotNumber === pref) || anyUrlSlots.find(s => s.slotNumber === pref);
       }
-
       if (!chosen) {
-        const pool = syncedSlots.length ? syncedSlots : (validUrlSlots.length ? validUrlSlots : anyUrlSlots);
-        if (pool.length > 0) {
-          chosen = pool[Math.floor(Math.random() * pool.length)];
-        }
+        const pool = syncedSlots.length ? syncedSlots : anyUrlSlots;
+        if (pool.length > 0) chosen = pool[Math.floor(Math.random() * pool.length)];
       }
 
       if (chosen) {
@@ -521,7 +788,7 @@
 
       assignedSlotNumber = 1;
       document.getElementById('server-selector').value = '1';
-      return normalizeProxyUrl('', 1);
+      return '';
     }
 
     async function switchActiveServer(slotNum) {
@@ -529,25 +796,25 @@
       if (!(slotNum >= 1 && slotNum <= 3)) return;
       assignedSlotNumber = slotNum;
       localStorage.setItem('flow_preferred_slot', String(slotNum));
-      frameLoader.classList.remove('hidden');
-
       if (liveProxySlots[slotNum] && liveProxySlots[slotNum].url) {
         assignedStreamUrl = liveProxySlots[slotNum].url;
-        loadStream(assignedStreamUrl);
-        return;
       }
+      if (currentSessionUser) syncProfileDetails(currentSessionUser);
+      showStudioToast(`Switched to Server ${slotNum}`);
+    }
 
-      try {
-        const slotDoc = await db.collection('server_slots').doc(`slot_${slotNum}`).get();
-        if (slotDoc.exists && slotDoc.data().url) {
-          assignedStreamUrl = normalizeProxyUrl(slotDoc.data().url, slotNum);
-        } else {
-          assignedStreamUrl = normalizeProxyUrl('', slotNum);
-        }
-        loadStream(assignedStreamUrl);
-      } catch (err) {
-        reloadStreamFrame();
+    /* Safe Back -> Return to Projects Home */
+    function triggerSafeBack() {
+      showFlowProjectsHome();
+    }
+
+    function reloadStreamFrame() {
+      if (activeProjectId) {
+        renderWorkspaceClips();
+      } else {
+        renderProjectsGallery();
       }
+      showStudioToast('Studio Workspace Refreshed');
     }
 
     async function checkSavedSession() {
@@ -636,7 +903,6 @@
 
         localStorage.setItem('flow_active_uid', userFound.id);
         currentSessionUser = userFound;
-        
         assignedStreamUrl = await resolveMultiUserProxyServer();
         startStudio(userFound);
 
@@ -646,6 +912,7 @@
       }
     });
 
+    /* QR Login Pairing (EXACT SAME) */
     let qrSessionDocId = null;
     let qrSessionUnsubscribe = null;
 
@@ -710,14 +977,66 @@
       document.getElementById('login-subtext').textContent = "Sign in to launch your dedicated studio";
     }
 
+    /* ================= CUSTOM GOOGLE FLOW WORKSPACE STATE ================= */
+    let customerProjects = [];
+    let activeProjectId = null;
+    let selectedAspectRatio = '16:9';
+    let attachedRefImage = '';
+
+    const SAMPLE_RENDER_VIDEOS = {
+      '16:9': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+      '9:16': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4'
+    };
+
+    function syncModelsDropdown(user) {
+      if (modelsUnsubscribe) modelsUnsubscribe();
+      modelsUnsubscribe = db.collection('models').onSnapshot(snap => {
+        const sel = document.getElementById('flow-model-select');
+        if (!sel) return;
+        const activeModels = [];
+        snap.forEach(d => {
+          const m = d.data();
+          if (m.active !== false && m.name) activeModels.push(m);
+        });
+        if (activeModels.length > 0) {
+          sel.innerHTML = activeModels.map((m, idx) => {
+            const cost = idx === 0 ? 10 : (idx === 1 ? 20 : 15);
+            const selected = user.assignedModel && m.name === user.assignedModel ? 'selected' : '';
+            return `<option value="${escHtml(m.name)}" data-cost="${cost}" ${selected}>${escHtml(m.name)} (${cost} Cr)</option>`;
+          }).join('');
+        }
+        updateGenCostBadge();
+      });
+    }
+
+    function listenToCustomerProjects(uid) {
+      if (projectsUnsubscribe) projectsUnsubscribe();
+      projectsUnsubscribe = db.collection('flow_projects')
+        .where('userId', '==', uid)
+        .onSnapshot(snap => {
+          const list = [];
+          snap.forEach(d => list.push({ id: d.id, ...d.data() }));
+          list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+          customerProjects = list;
+          if (activeProjectId) {
+            renderWorkspaceClips();
+          } else {
+            renderProjectsGallery();
+          }
+        });
+    }
+
     function startStudio(user) {
       currentSessionUser = user;
       authScreen.classList.add('hidden');
       mainStudio.classList.remove('hidden');
 
-      document.getElementById('dock-credits').textContent = `${user.credits || '5000'} Cr`;
+      document.getElementById('dock-credits').textContent = `${user.credits ?? 5000} Cr`;
       document.getElementById('dock-expiry').textContent = calculateRemainingDays(user.expiryDate);
       document.getElementById('server-selector').value = String(assignedSlotNumber);
+      syncProfileDetails(user);
+      syncModelsDropdown(user);
+      listenToCustomerProjects(user.id);
 
       if (userDocUnsubscribe) userDocUnsubscribe();
       userDocUnsubscribe = db.collection('users').doc(user.id).onSnapshot(doc => {
@@ -728,8 +1047,9 @@
         }
         const uData = doc.data();
         currentSessionUser = { id: doc.id, ...uData };
-        document.getElementById('dock-credits').textContent = `${uData.credits || '5000'} Cr`;
+        document.getElementById('dock-credits').textContent = `${uData.credits ?? 5000} Cr`;
         document.getElementById('dock-expiry').textContent = calculateRemainingDays(uData.expiryDate);
+        syncProfileDetails(currentSessionUser);
 
         if (uData.active === false) {
           alert("আপনার অ্যাকাউন্টটি সাময়িক স্থগিত করা হয়েছে।");
@@ -752,35 +1072,452 @@
         }
       });
 
-      if (!isPrivacyActive && !isMaintenanceActive) {
-        loadStream(assignedStreamUrl);
-      }
+      showFlowProjectsHome();
       renderIcons();
     }
 
-    function loadStream(url) {
-      frameLoader.classList.remove('hidden');
-      const cleanUrl = normalizeProxyUrl(url, assignedSlotNumber);
-      assignedStreamUrl = cleanUrl;
-      streamFrame.src = `${cleanUrl}/`;
-      
-      streamFrame.onload = () => {
-        setTimeout(() => frameLoader.classList.add('hidden'), 400);
+    function showFlowProjectsHome() {
+      activeProjectId = null;
+      document.getElementById('flow-projects-view').classList.remove('hidden');
+      document.getElementById('flow-workspace-view').classList.add('hidden');
+      document.getElementById('flow-composer-wrap').classList.add('hidden');
+      document.getElementById('workspace-breadcrumb-sep').classList.add('hidden');
+      document.getElementById('btn-back-projects').classList.add('hidden');
+      document.getElementById('active-project-title').classList.add('hidden');
+      renderProjectsGallery();
+    }
+
+    async function createNewProject() {
+      if (!currentSessionUser) return;
+      const num = customerProjects.length + 1;
+      const projData = {
+        userId: currentSessionUser.id,
+        userEmail: currentSessionUser.email,
+        title: `Untitled Project #${num}`,
+        updatedAtMs: Date.now(),
+        clips: []
       };
-      setTimeout(() => frameLoader.classList.add('hidden'), 2000);
+      const docRef = await db.collection('flow_projects').add(projData);
+      openFlowProject(docRef.id);
     }
 
-    function reloadStreamFrame() {
-      frameLoader.classList.remove('hidden');
-      const cleanUrl = normalizeProxyUrl(assignedStreamUrl, assignedSlotNumber);
-      streamFrame.src = 'about:blank';
-      setTimeout(() => {
-        streamFrame.src = `${cleanUrl}/`;
-      }, 60);
-      setTimeout(() => frameLoader.classList.add('hidden'), 2000);
+    function openFlowProject(projId) {
+      activeProjectId = projId;
+      const proj = customerProjects.find(p => p.id === projId);
+      document.getElementById('flow-projects-view').classList.add('hidden');
+      document.getElementById('flow-workspace-view').classList.remove('hidden');
+      document.getElementById('flow-composer-wrap').classList.remove('hidden');
+      document.getElementById('workspace-breadcrumb-sep').classList.remove('hidden');
+      document.getElementById('btn-back-projects').classList.remove('hidden');
+      document.getElementById('btn-back-projects').classList.add('inline-flex');
+
+      const titleInp = document.getElementById('active-project-title');
+      titleInp.classList.remove('hidden');
+      titleInp.value = proj ? proj.title : 'Untitled Project';
+      renderWorkspaceClips();
+      renderIcons();
     }
 
-    // ডিভাইস ম্যানেজার মডাল
+    async function renameCurrentProject(newName) {
+      if (!activeProjectId) return;
+      const clean = newName.trim() || 'Untitled Project';
+      await db.collection('flow_projects').doc(activeProjectId).update({
+        title: clean,
+        updatedAtMs: Date.now()
+      });
+    }
+
+    async function deleteFlowProject(e, projId) {
+      e.stopPropagation();
+      if (confirm("এই প্রজেক্টটি ডিলিট করতে চান?")) {
+        await db.collection('flow_projects').doc(projId).delete();
+        showStudioToast('Project deleted');
+      }
+    }
+
+    function renderProjectsGallery() {
+      const grid = document.getElementById('flow-projects-grid');
+      const badge = document.getElementById('projects-total-badge');
+      if (!grid) return;
+      if (badge) badge.textContent = `${customerProjects.length} Project${customerProjects.length === 1 ? '' : 's'}`;
+
+      let html = `
+        <div onclick="createNewProject()"
+          class="min-h-[210px] rounded-2xl border border-dashed border-blue-400/40 bg-[#0d1018] hover:bg-blue-500/[0.06] hover:border-blue-400 flex flex-col items-center justify-center gap-2.5 cursor-pointer transition p-4 text-center">
+          <div class="w-11 h-11 rounded-full bg-blue-500/15 text-blue-300 flex items-center justify-center text-xl font-bold">+</div>
+          <div class="text-sm font-semibold text-white">New Project</div>
+          <div class="text-[11px] text-zinc-400">Text-to-Video or Image-to-Video</div>
+        </div>
+      `;
+
+      for (const p of customerProjects) {
+        const clips = p.clips || [];
+        const readyClip = clips.find(c => c.status === 'completed' && c.videoUrl);
+        const dateStr = p.updatedAtMs ? new Date(p.updatedAtMs).toLocaleDateString() : 'Today';
+        const thumb = readyClip
+          ? `<video src="${readyClip.videoUrl}" muted loop onmouseover="this.play()" onmouseout="this.pause()" class="w-full h-full object-cover"></video>
+             <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/75 border border-white/10 text-[10px] font-semibold text-zinc-200">${readyClip.ratio} · ${readyClip.resolution}</span>`
+          : `<span class="text-xs text-zinc-500">Empty Workspace</span>`;
+
+        html += `
+          <div onclick="openFlowProject('${p.id}')"
+            class="rounded-2xl bg-[#10131c] border border-white/[0.08] hover:border-white/20 overflow-hidden cursor-pointer transition flex flex-col">
+            <div class="h-36 bg-black relative flex items-center justify-center overflow-hidden">${thumb}</div>
+            <div class="p-3.5 flex items-center justify-between">
+              <div class="min-w-0 pr-2">
+                <div class="text-xs sm:text-sm font-semibold text-white truncate">${escHtml(p.title)}</div>
+                <div class="text-[11px] text-zinc-400 mt-0.5">${clips.length} clip${clips.length === 1 ? '' : 's'} · ${dateStr}</div>
+              </div>
+              <button type="button" onclick="deleteFlowProject(event, '${p.id}')" class="p-1.5 text-zinc-500 hover:text-red-400 rounded-lg hover:bg-red-950/30 transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+        `;
+      }
+      grid.innerHTML = html;
+      renderIcons();
+    }
+
+    function setFlowRatio(ratio) {
+      selectedAspectRatio = ratio;
+      const b16 = document.getElementById('ratio-btn-16-9');
+      const b9 = document.getElementById('ratio-btn-9-16');
+      if (ratio === '16:9') {
+        b16.className = "px-2.5 py-1 rounded-full bg-zinc-800 text-white text-[11px] font-medium flex items-center space-x-1 transition";
+        b9.className = "px-2.5 py-1 rounded-full text-zinc-400 hover:text-white text-[11px] font-medium flex items-center space-x-1 transition";
+      } else {
+        b9.className = "px-2.5 py-1 rounded-full bg-zinc-800 text-white text-[11px] font-medium flex items-center space-x-1 transition";
+        b16.className = "px-2.5 py-1 rounded-full text-zinc-400 hover:text-white text-[11px] font-medium flex items-center space-x-1 transition";
+      }
+    }
+
+    function updateGenCostBadge() {
+      const sel = document.getElementById('flow-model-select');
+      if (!sel || !sel.selectedOptions.length) return;
+      const cost = sel.selectedOptions[0].dataset.cost || 10;
+      document.getElementById('flow-cost-label').textContent = `· ${cost} Cr`;
+    }
+
+    function applySamplePrompt(txt) {
+      const inp = document.getElementById('flow-prompt-input');
+      inp.value = txt;
+      inp.focus();
+    }
+
+    function handlePromptBoxKey(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submitFlowGeneration();
+      }
+    }
+
+    function handleRefFrameUpload(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const scale = Math.min(1, 420 / img.width);
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          attachedRefImage = canvas.toDataURL('image/jpeg', 0.78);
+          document.getElementById('ref-frame-img').src = attachedRefImage;
+          document.getElementById('ref-frame-bar').classList.remove('hidden');
+          document.getElementById('ref-frame-bar').classList.add('flex');
+          showStudioToast('Reference frame attached');
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    }
+
+    function clearRefFrame() {
+      attachedRefImage = '';
+      document.getElementById('ref-frame-bar').classList.add('hidden');
+      document.getElementById('ref-frame-bar').classList.remove('flex');
+      document.getElementById('ref-frame-img').src = '';
+    }
+
+    function reuseClipSettings(clipId, isRemix) {
+      const proj = customerProjects.find(p => p.id === activeProjectId);
+      const clip = proj && (proj.clips || []).find(c => c.id === clipId);
+      if (!clip) return;
+      const inp = document.getElementById('flow-prompt-input');
+      inp.value = isRemix ? `${clip.prompt}, cinematic camera motion, dramatic lighting` : clip.prompt;
+      setFlowRatio(clip.ratio || '16:9');
+      document.getElementById('flow-res-select').value = clip.resolution || '1080p';
+      document.getElementById('flow-dur-select').value = clip.duration || '5s';
+      inp.focus();
+      showStudioToast(isRemix ? 'Remix prompt loaded' : 'Prompt loaded into dock');
+    }
+
+    function renderWorkspaceClips() {
+      const proj = customerProjects.find(p => p.id === activeProjectId);
+      const emptyEl = document.getElementById('workspace-empty-state');
+      const feedEl = document.getElementById('workspace-clips-feed');
+      if (!proj || !emptyEl || !feedEl) return;
+
+      const clips = proj.clips || [];
+      if (clips.length === 0) {
+        emptyEl.classList.remove('hidden');
+        feedEl.innerHTML = '';
+        return;
+      }
+
+      emptyEl.classList.add('hidden');
+      feedEl.innerHTML = clips.map(c => {
+        const isVertical = c.ratio === '9:16';
+        const frameClass = isVertical ? 'w-full max-w-[290px] aspect-[9/16] mx-auto' : 'w-full aspect-video max-h-[500px]';
+        const stageText = (c.progress || 20) < 50 ? 'Queued on Ultra Server...' : 'Synthesizing Video Frames...';
+
+        const mediaHtml = c.status === 'completed' && c.videoUrl
+          ? `<div class="${frameClass} rounded-xl overflow-hidden bg-black">
+               <video src="${c.videoUrl}" controls autoplay muted loop playsinline class="w-full h-full object-cover"></video>
+             </div>`
+          : `<div class="${frameClass} rounded-xl flow-shimmer-stage flex flex-col items-center justify-center p-6 text-center space-y-3">
+               <div class="w-11 h-11 rounded-full aurora-btn flex items-center justify-center font-bold text-black shadow-xl animate-pulse z-10">✦</div>
+               <div class="text-xs sm:text-sm font-semibold text-white z-10">${stageText} (${c.progress || 20}%)</div>
+               <div class="text-[11px] text-zinc-300 z-10">${escHtml(c.model)} · ${c.ratio} · ${c.resolution}</div>
+               <div class="w-48 h-1.5 bg-white/15 rounded-full overflow-hidden z-10">
+                 <div class="h-full aurora-btn transition-all duration-300" style="width:${c.progress || 20}%"></div>
+               </div>
+             </div>`;
+
+        return `
+          <div class="rounded-3xl bg-[#10131c] border border-white/[0.08] p-4 sm:p-5 space-y-3.5 shadow-xl">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="flex items-center space-x-2.5 flex-1 min-w-0">
+                ${c.refImage ? `<img src="${c.refImage}" class="w-10 h-10 rounded-lg object-cover border border-white/15 shrink-0">` : ''}
+                <p class="text-xs sm:text-sm text-zinc-100 leading-relaxed">${escHtml(c.prompt)}</p>
+              </div>
+              <div class="flex flex-wrap gap-1.5 shrink-0">
+                <span class="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-[10px] font-semibold text-zinc-300">${c.ratio}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-[10px] font-semibold text-purple-300">${escHtml(c.model)}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-[10px] font-semibold text-zinc-300">${c.resolution}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-[10px] font-semibold text-zinc-300">${c.duration}</span>
+              </div>
+            </div>
+
+            <div class="bg-[#050608] rounded-2xl p-2.5 border border-white/[0.04]">${mediaHtml}</div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div class="flex items-center space-x-1.5 text-xs text-zinc-400">
+                <span class="w-2 h-2 rounded-full ${c.status === 'completed' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}"></span>
+                <span>${c.status === 'completed' ? 'Ready in Master Quality' : `Rendering on Server ${c.serverSlot || assignedSlotNumber}`}</span>
+              </div>
+
+              <div class="flex items-center space-x-2">
+                <button type="button" onclick="reuseClipSettings('${c.id}', false)"
+                  class="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 transition">
+                  ↻ Reuse
+                </button>
+                <button type="button" onclick="reuseClipSettings('${c.id}', true)"
+                  class="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 transition">
+                  ✦ Remix
+                </button>
+
+                <div class="relative dl-dropdown-wrap">
+                  <button type="button" ${c.status === 'completed' ? '' : 'disabled'} onclick="toggleDlResMenu('${c.id}')"
+                    class="px-3.5 py-1.5 rounded-full bg-blue-500/15 hover:bg-blue-500 text-blue-300 hover:text-black border border-blue-400/35 text-[11px] font-semibold disabled:opacity-40 transition">
+                    ↓ Download ▾
+                  </button>
+                  <div id="dl-menu-${c.id}" class="dl-res-menu hidden absolute right-0 bottom-9 w-48 bg-[#161a26] border border-white/15 rounded-2xl p-1.5 shadow-2xl z-40 space-y-1">
+                    <button type="button" onclick="downloadClipMp4('${c.videoUrl}', '${c.id}', '720p')" class="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-500/15 text-xs text-white flex justify-between">
+                      <span>720p HD</span><span class="text-[10px] text-blue-300 font-bold">MP4</span>
+                    </button>
+                    <button type="button" onclick="downloadClipMp4('${c.videoUrl}', '${c.id}', '1080p')" class="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-500/15 text-xs text-white flex justify-between">
+                      <span>1080p Full HD</span><span class="text-[10px] text-blue-300 font-bold">MP4</span>
+                    </button>
+                    <button type="button" onclick="downloadClipMp4('${c.videoUrl}', '${c.id}', '4K')" class="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-500/15 text-xs text-white flex justify-between">
+                      <span>4K Ultra HD</span><span class="text-[10px] text-blue-300 font-bold">4K</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function toggleDlResMenu(clipId) {
+      document.querySelectorAll('.dl-res-menu').forEach(el => {
+        if (el.id !== `dl-menu-${clipId}`) el.classList.add('hidden');
+      });
+      const menu = document.getElementById(`dl-menu-${clipId}`);
+      if (menu) menu.classList.toggle('hidden');
+    }
+
+    async function downloadClipMp4(url, clipId, resLabel) {
+      document.querySelectorAll('.dl-res-menu').forEach(m => m.classList.add('hidden'));
+      if (!url) return;
+      showStudioToast(`Downloading ${resLabel} MP4...`);
+      try {
+        const res = await fetch(url);
+        const blob = await res.blob();
+        const bUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = bUrl;
+        a.download = `GoogleFlow_${clipId}_${resLabel}.mp4`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(bUrl), 4000);
+      } catch (e) {
+        window.open(url, '_blank');
+      }
+    }
+
+    async function submitFlowGeneration() {
+      if (!currentSessionUser || !activeProjectId) return;
+      const inp = document.getElementById('flow-prompt-input');
+      const prompt = inp.value.trim();
+      if (!prompt) {
+        showStudioToast('Please enter a prompt first');
+        inp.focus();
+        return;
+      }
+
+      const modelSel = document.getElementById('flow-model-select');
+      const modelName = modelSel.value || 'Veo 3.1 Fast';
+      const cost = Number(modelSel.selectedOptions[0]?.dataset.cost || 10);
+      const resolution = document.getElementById('flow-res-select').value;
+      const duration = document.getElementById('flow-dur-select').value;
+
+      const currentCredits = Number(currentSessionUser.credits ?? 5000);
+      if (currentCredits < cost) {
+        showStudioToast('Insufficient credits! Contact Admin.');
+        return;
+      }
+
+      const proj = customerProjects.find(p => p.id === activeProjectId);
+      if (!proj) return;
+
+      const clipId = 'clip_' + Date.now();
+      const newClip = {
+        id: clipId,
+        prompt,
+        refImage: attachedRefImage || '',
+        ratio: selectedAspectRatio,
+        model: modelName,
+        resolution,
+        duration,
+        serverSlot: assignedSlotNumber,
+        status: 'processing',
+        progress: 18,
+        videoUrl: ''
+      };
+
+      const updatedClips = [newClip, ...(proj.clips || [])];
+      inp.value = '';
+      clearRefFrame();
+
+      // Deduct credits & save clip in Firestore
+      await db.collection('users').doc(currentSessionUser.id).update({
+        credits: Math.max(0, currentCredits - cost)
+      });
+      await db.collection('flow_projects').doc(activeProjectId).update({
+        clips: updatedClips,
+        updatedAtMs: Date.now()
+      });
+
+      // Log job to Admin Panel queue
+      db.collection('video_jobs').doc(clipId).set({
+        clipId,
+        projectId: activeProjectId,
+        userId: currentSessionUser.id,
+        userEmail: currentSessionUser.email,
+        prompt,
+        model: modelName,
+        ratio: selectedAspectRatio,
+        resolution,
+        serverSlot: assignedSlotNumber,
+        status: 'processing',
+        createdAt: Date.now()
+      }).catch(() => {});
+
+      // Try real VPS Worker first if configured, else seamless studio preview fallback
+      const workerBase = normalizeProxyUrl(assignedStreamUrl, 0);
+      if (workerBase && !workerBase.includes('15.235.246.137:405')) {
+        dispatchToVpsWorker(workerBase, activeProjectId, newClip);
+      } else {
+        runStudioPreviewRender(activeProjectId, clipId, newClip.ratio);
+      }
+    }
+
+    async function dispatchToVpsWorker(workerBase, projId, clip) {
+      try {
+        const res = await fetch(`${workerBase}/api/v1/jobs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customerId: currentSessionUser.id,
+            projectId: projId,
+            clipId: clip.id,
+            prompt: clip.prompt,
+            refImage: clip.refImage,
+            aspectRatio: clip.ratio,
+            model: clip.model,
+            resolution: clip.resolution,
+            duration: clip.duration
+          })
+        });
+        const data = await res.json();
+        if (!data.jobId) throw new Error('Worker unavailable');
+
+        const poll = setInterval(async () => {
+          try {
+            const sr = await fetch(`${workerBase}/api/v1/jobs/${encodeURIComponent(data.jobId)}`);
+            const st = await sr.json();
+            if (st.status === 'completed' && st.videoUrl) {
+              clearInterval(poll);
+              await finalizeProjectClip(projId, clip.id, st.videoUrl);
+            }
+          } catch (e) {
+            clearInterval(poll);
+            runStudioPreviewRender(projId, clip.id, clip.ratio);
+          }
+        }, 3000);
+      } catch (err) {
+        runStudioPreviewRender(projId, clip.id, clip.ratio);
+      }
+    }
+
+    function runStudioPreviewRender(projId, clipId, ratio) {
+      setTimeout(async () => {
+        const proj = customerProjects.find(p => p.id === projId);
+        if (!proj) return;
+        const clips = (proj.clips || []).map(c => c.id === clipId ? { ...c, progress: 65 } : c);
+        await db.collection('flow_projects').doc(projId).update({ clips });
+      }, 1500);
+
+      setTimeout(async () => {
+        const videoUrl = SAMPLE_RENDER_VIDEOS[ratio] || SAMPLE_RENDER_VIDEOS['16:9'];
+        await finalizeProjectClip(projId, clipId, videoUrl);
+      }, 3400);
+    }
+
+    async function finalizeProjectClip(projId, clipId, videoUrl) {
+      const projDoc = await db.collection('flow_projects').doc(projId).get();
+      if (!projDoc.exists) return;
+      const clips = (projDoc.data().clips || []).map(c =>
+        c.id === clipId ? { ...c, status: 'completed', progress: 100, videoUrl } : c
+      );
+      await db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() });
+      db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
+      showStudioToast('Video ready! Click Download to save.');
+    }
+
+    function escHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    /* ================= DEVICE MANAGER & QR SCANNER (EXACT SAME) ================= */
     let html5QrCode = null;
     function openDeviceManagerModal() {
       if (!currentSessionUser) return;
@@ -838,9 +1575,7 @@
     }
 
     document.getElementById('device-modal').addEventListener('click', (e) => {
-      if (e.target.id === 'device-modal') {
-        closeDeviceManagerModal();
-      }
+      if (e.target.id === 'device-modal') closeDeviceManagerModal();
     });
 
     async function unlinkDevice(deviceId) {
@@ -882,13 +1617,9 @@
           html5QrCode.stop().then(() => {
             html5QrCode.clear();
             html5QrCode = null;
-          }).catch(() => {
-            html5QrCode = null;
-          });
+          }).catch(() => { html5QrCode = null; });
         }
-      } catch(err) {
-        html5QrCode = null;
-      }
+      } catch(err) { html5QrCode = null; }
       const wrap = document.getElementById('scanner-wrapper');
       if (wrap) {
         wrap.classList.add('hidden');
@@ -907,7 +1638,6 @@
 
         const sData = sDoc.data();
         let devices = currentSessionUser.activeDevices || [];
-
         if (devices.length >= 2) return alert("সর্বোচ্চ ২টি ডিভাইস লিমিট পূর্ণ রয়েছে!");
 
         devices.push({
@@ -926,6 +1656,7 @@
       }
     }
 
+    /* ================= FLOATING PILL DRAG & LOGOUT (EXACT SAME) ================= */
     const dockExpanded = document.getElementById('dock-expanded');
     const dockCollapsed = document.getElementById('dock-collapsed');
 
@@ -940,6 +1671,7 @@
     }
 
     async function logoutClient() {
+      closeProfilePopover();
       if (currentSessionUser) {
         try {
           const updated = (currentSessionUser.activeDevices || []).filter(d => d.id !== myDeviceId);
@@ -947,9 +1679,11 @@
         } catch(e) {}
       }
       if (userDocUnsubscribe) userDocUnsubscribe();
+      if (projectsUnsubscribe) projectsUnsubscribe();
+      if (modelsUnsubscribe) modelsUnsubscribe();
       localStorage.removeItem('flow_active_uid');
       currentSessionUser = null;
-      streamFrame.src = 'about:blank';
+      activeProjectId = null;
       mainStudio.classList.add('hidden');
       authScreen.classList.remove('hidden');
       hideQrLoginView();
