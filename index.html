@@ -134,7 +134,7 @@
     </div>
   </div>
 
-  <!-- 1. CLIENT LOGIN SCREEN (EXACT SAME) -->
+  <!-- 1. CLIENT LOGIN SCREEN -->
   <div id="auth-screen" class="fixed inset-0 z-50 bg-[#050507] flex items-center justify-center p-4 overflow-y-auto">
     <div class="w-full max-w-sm bg-[#111114] border border-[#1f1f24] p-6 sm:p-8 rounded-3xl shadow-2xl flex flex-col items-center relative my-auto">
       
@@ -438,7 +438,7 @@
       <div id="studio-toast" class="fixed top-16 right-4 z-50 bg-[#171b26] border border-white/15 text-white text-xs px-4 py-2.5 rounded-xl shadow-2xl opacity-0 pointer-events-none transition-all duration-200"></div>
     </div>
 
-    <!-- 3. MINIMAL REELOVIO-STYLE FLOATING PILL (100% EXACT SAME) -->
+    <!-- 3. MINIMAL REELOVIO-STYLE FLOATING PILL -->
     <div id="dock-wrapper" style="position: fixed; bottom: 20px; left: 20px; z-index: 1000;">
       
       <div id="dock-expanded" class="glass-pill rounded-full px-2.5 py-1.5 flex items-center space-x-2.5 text-xs no-scrollbar">
@@ -508,7 +508,7 @@
 
   </div>
 
-  <!-- 4. DEVICE MANAGER MODAL (EXACT SAME) -->
+  <!-- 4. DEVICE MANAGER MODAL -->
   <div id="device-modal" class="fixed inset-0 z-[999999] bg-black/80 backdrop-blur-md hidden items-center justify-center p-4">
     <div class="w-full max-w-sm sm:max-w-md bg-[#151519] border border-[#27272f] p-5 sm:p-6 rounded-3xl shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto relative">
       
@@ -547,6 +547,8 @@
   </div>
 
   <script>
+    const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
+
     window.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); return false; }, true);
     document.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); return false; }, true);
     window.addEventListener('keydown', e => {
@@ -586,7 +588,7 @@
       t._timer = setTimeout(() => {
         t.classList.remove('opacity-100');
         t.classList.add('opacity-0');
-      }, 3000);
+      }, 3600);
     }
 
     function togglePassVisibility() {
@@ -602,10 +604,10 @@
       renderIcons();
     }
 
-    function normalizeProxyUrl(raw, fallbackSlot) {
+    function normalizeWorkerUrl(raw) {
       const val = (raw || '').trim();
-      if (!val) {
-        return fallbackSlot ? `http://15.235.246.137:${4050 + fallbackSlot}` : '';
+      if (!val || val.includes('15.235.246.137:405') || val.includes('trycloudflare.com')) {
+        return DEFAULT_VPS_WORKER_URL;
       }
       const noQuery = val.split('?')[0].replace(/\/+$/, '');
       if (noQuery.startsWith('http://') || noQuery.startsWith('https://')) return noQuery;
@@ -674,7 +676,7 @@
           isMaintenanceActive = m.active === true;
           if (isMaintenanceActive) {
             document.getElementById('maint-title').textContent = m.title || "সার্ভার রক্ষণাবেক্ষণ চলছে";
-            document.getElementById('maint-desc').textContent = m.message || "আমরা সিস্টেম আপগ্রেড করছি। খুব দ্রুত আমাদের সেবা পুনরায় চালু হবে।";
+            document.getElementById('maint-desc').textContent = m.message || "আমরা সিস্টেম আপগ্রেড করছি। খুব দ্রুত সেবা পুনরায় চালু হবে।";
             screen.classList.remove('hidden');
             screen.classList.add('flex');
           } else {
@@ -715,9 +717,10 @@
     let userDocUnsubscribe = null;
     let projectsUnsubscribe = null;
     let modelsUnsubscribe = null;
-    let assignedStreamUrl = "";
+    let assignedStreamUrl = DEFAULT_VPS_WORKER_URL;
     let assignedSlotNumber = 1;
     const liveProxySlots = { 1: null, 2: null, 3: null };
+    const activePollTimers = new Map();
 
     const authScreen = document.getElementById('auth-screen');
     const mainStudio = document.getElementById('main-studio');
@@ -729,12 +732,11 @@
           const s = doc.data() || {};
           const num = Number(s.slotNumber || doc.id.replace('slot_', '') || 0);
           if (num >= 1 && num <= 3) {
-            const clean = normalizeProxyUrl(s.url, 0);
+            const clean = normalizeWorkerUrl(s.url);
             liveProxySlots[num] = {
               slotNumber: num,
               url: clean,
-              proxyActive: s.proxyActive === true,
-              hasExplicitStatus: typeof s.proxyActive === 'boolean'
+              proxyActive: s.proxyActive !== false
             };
             if (num === assignedSlotNumber && clean) {
               assignedStreamUrl = clean;
@@ -746,49 +748,15 @@
     listenToProxyServers();
 
     async function resolveMultiUserProxyServer(preferredSlot) {
-      let slots = [1, 2, 3].map(n => liveProxySlots[n]).filter(Boolean);
-      if (slots.length === 0) {
-        try {
-          const snap = await db.collection('server_slots').get();
-          snap.docs.forEach(doc => {
-            const s = doc.data() || {};
-            const num = Number(s.slotNumber || doc.id.replace('slot_', '') || 0);
-            if (num >= 1 && num <= 3) {
-              liveProxySlots[num] = {
-                slotNumber: num,
-                url: normalizeProxyUrl(s.url, 0),
-                proxyActive: s.proxyActive === true,
-                hasExplicitStatus: typeof s.proxyActive === 'boolean'
-              };
-            }
-          });
-          slots = [1, 2, 3].map(n => liveProxySlots[n]).filter(Boolean);
-        } catch (e) {}
-      }
+      const pref = Number(preferredSlot || localStorage.getItem('flow_preferred_slot') || 1);
+      assignedSlotNumber = (pref >= 1 && pref <= 3) ? pref : 1;
+      localStorage.setItem('flow_preferred_slot', String(assignedSlotNumber));
+      document.getElementById('server-selector').value = String(assignedSlotNumber);
 
-      const syncedSlots = slots.filter(s => s.url && s.proxyActive === true);
-      const anyUrlSlots = slots.filter(s => s.url);
-      const pref = Number(preferredSlot || localStorage.getItem('flow_preferred_slot') || 0);
-      let chosen = null;
-
-      if (pref >= 1 && pref <= 3) {
-        chosen = syncedSlots.find(s => s.slotNumber === pref) || anyUrlSlots.find(s => s.slotNumber === pref);
+      if (liveProxySlots[assignedSlotNumber] && liveProxySlots[assignedSlotNumber].url) {
+        return liveProxySlots[assignedSlotNumber].url;
       }
-      if (!chosen) {
-        const pool = syncedSlots.length ? syncedSlots : anyUrlSlots;
-        if (pool.length > 0) chosen = pool[Math.floor(Math.random() * pool.length)];
-      }
-
-      if (chosen) {
-        assignedSlotNumber = chosen.slotNumber;
-        localStorage.setItem('flow_preferred_slot', String(assignedSlotNumber));
-        document.getElementById('server-selector').value = String(assignedSlotNumber);
-        return chosen.url;
-      }
-
-      assignedSlotNumber = 1;
-      document.getElementById('server-selector').value = '1';
-      return '';
+      return DEFAULT_VPS_WORKER_URL;
     }
 
     async function switchActiveServer(slotNum) {
@@ -796,14 +764,11 @@
       if (!(slotNum >= 1 && slotNum <= 3)) return;
       assignedSlotNumber = slotNum;
       localStorage.setItem('flow_preferred_slot', String(slotNum));
-      if (liveProxySlots[slotNum] && liveProxySlots[slotNum].url) {
-        assignedStreamUrl = liveProxySlots[slotNum].url;
-      }
+      assignedStreamUrl = (liveProxySlots[slotNum] && liveProxySlots[slotNum].url) || DEFAULT_VPS_WORKER_URL;
       if (currentSessionUser) syncProfileDetails(currentSessionUser);
-      showStudioToast(`Switched to Server ${slotNum}`);
+      showStudioToast(`Switched to Browser Server ${slotNum}`);
     }
 
-    /* Safe Back -> Return to Projects Home */
     function triggerSafeBack() {
       showFlowProjectsHome();
     }
@@ -912,7 +877,7 @@
       }
     });
 
-    /* QR Login Pairing (EXACT SAME) */
+    /* QR Login Pairing */
     let qrSessionDocId = null;
     let qrSessionUnsubscribe = null;
 
@@ -983,11 +948,6 @@
     let selectedAspectRatio = '16:9';
     let attachedRefImage = '';
 
-    const SAMPLE_RENDER_VIDEOS = {
-      '16:9': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-      '9:16': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4'
-    };
-
     function syncModelsDropdown(user) {
       if (modelsUnsubscribe) modelsUnsubscribe();
       modelsUnsubscribe = db.collection('models').onSnapshot(snap => {
@@ -1018,6 +978,17 @@
           snap.forEach(d => list.push({ id: d.id, ...d.data() }));
           list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
           customerProjects = list;
+
+          // Resume status polling & auto-refund watchdog for any in-flight clips after page reload
+          const workerBase = normalizeWorkerUrl(assignedStreamUrl);
+          for (const proj of customerProjects) {
+            for (const c of (proj.clips || [])) {
+              if (c.status === 'processing' && !activePollTimers.has(c.id)) {
+                startJobPolling(workerBase, proj.id, c.id, c.id);
+              }
+            }
+          }
+
           if (activeProjectId) {
             renderWorkspaceClips();
           } else {
@@ -1273,20 +1244,42 @@
       feedEl.innerHTML = clips.map(c => {
         const isVertical = c.ratio === '9:16';
         const frameClass = isVertical ? 'w-full max-w-[290px] aspect-[9/16] mx-auto' : 'w-full aspect-video max-h-[500px]';
-        const stageText = (c.progress || 20) < 50 ? 'Queued on Ultra Server...' : 'Synthesizing Video Frames...';
+        const stageText = (c.progress || 15) < 40 ? 'Sending Prompt to VPS Browser...' : 'Google Flow Rendering Video...';
+        const clipCost = Number(c.cost || 0);
 
-        const mediaHtml = c.status === 'completed' && c.videoUrl
-          ? `<div class="${frameClass} rounded-xl overflow-hidden bg-black">
+        let mediaHtml = '';
+        if (c.status === 'completed' && c.videoUrl) {
+          mediaHtml = `<div class="${frameClass} rounded-xl overflow-hidden bg-black">
                <video src="${c.videoUrl}" controls autoplay muted loop playsinline class="w-full h-full object-cover"></video>
-             </div>`
-          : `<div class="${frameClass} rounded-xl flow-shimmer-stage flex flex-col items-center justify-center p-6 text-center space-y-3">
+             </div>`;
+        } else if (c.status === 'failed') {
+          const refundBadge = c.refunded && clipCost > 0
+            ? `<div class="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300">
+                 <span>💎 +${clipCost} Cr Automatically Refunded</span>
+               </div>`
+            : '';
+
+          mediaHtml = `<div class="${frameClass} rounded-xl bg-red-950/30 border border-red-500/30 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
+               <div class="text-xs sm:text-sm font-bold text-red-400">Generation Failed</div>
+               <div class="text-[11px] text-zinc-300 max-w-md">${escHtml(c.errorMessage || 'VPS Browser session unavailable')}</div>
+               ${refundBadge}
+               <button type="button" onclick="reuseClipSettings('${c.id}', false)" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs text-white font-semibold mt-1">↻ Load Prompt to Retry</button>
+             </div>`;
+        } else {
+          mediaHtml = `<div class="${frameClass} rounded-xl flow-shimmer-stage flex flex-col items-center justify-center p-6 text-center space-y-3">
                <div class="w-11 h-11 rounded-full aurora-btn flex items-center justify-center font-bold text-black shadow-xl animate-pulse z-10">✦</div>
-               <div class="text-xs sm:text-sm font-semibold text-white z-10">${stageText} (${c.progress || 20}%)</div>
+               <div class="text-xs sm:text-sm font-semibold text-white z-10">${stageText} (${c.progress || 15}%)</div>
                <div class="text-[11px] text-zinc-300 z-10">${escHtml(c.model)} · ${c.ratio} · ${c.resolution}</div>
                <div class="w-48 h-1.5 bg-white/15 rounded-full overflow-hidden z-10">
-                 <div class="h-full aurora-btn transition-all duration-300" style="width:${c.progress || 20}%"></div>
+                 <div class="h-full aurora-btn transition-all duration-300" style="width:${c.progress || 15}%"></div>
                </div>
              </div>`;
+        }
+
+        const statusDotClass = c.status === 'completed' ? 'bg-emerald-400' : (c.status === 'failed' ? 'bg-red-400' : 'bg-amber-400 animate-pulse');
+        const statusLabel = c.status === 'completed'
+          ? 'Ready in Master Quality'
+          : (c.status === 'failed' ? (c.refunded ? 'Failed · Credits Refunded' : 'Error on Server') : `Rendering on Browser ${c.serverSlot || assignedSlotNumber}`);
 
         return `
           <div class="rounded-3xl bg-[#10131c] border border-white/[0.08] p-4 sm:p-5 space-y-3.5 shadow-xl">
@@ -1307,8 +1300,8 @@
 
             <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div class="flex items-center space-x-1.5 text-xs text-zinc-400">
-                <span class="w-2 h-2 rounded-full ${c.status === 'completed' ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}"></span>
-                <span>${c.status === 'completed' ? 'Ready in Master Quality' : `Rendering on Server ${c.serverSlot || assignedSlotNumber}`}</span>
+                <span class="w-2 h-2 rounded-full ${statusDotClass}"></span>
+                <span>${statusLabel}</span>
               </div>
 
               <div class="flex items-center space-x-2">
@@ -1407,9 +1400,11 @@
         model: modelName,
         resolution,
         duration,
+        cost,
+        refunded: false,
         serverSlot: assignedSlotNumber,
         status: 'processing',
-        progress: 18,
+        progress: 15,
         videoUrl: ''
       };
 
@@ -1417,16 +1412,15 @@
       inp.value = '';
       clearRefFrame();
 
-      // Deduct credits & save clip in Firestore
+      // Atomically deduct credits
       await db.collection('users').doc(currentSessionUser.id).update({
-        credits: Math.max(0, currentCredits - cost)
+        credits: firebase.firestore.FieldValue.increment(-cost)
       });
       await db.collection('flow_projects').doc(activeProjectId).update({
         clips: updatedClips,
         updatedAtMs: Date.now()
       });
 
-      // Log job to Admin Panel queue
       db.collection('video_jobs').doc(clipId).set({
         clipId,
         projectId: activeProjectId,
@@ -1436,18 +1430,15 @@
         model: modelName,
         ratio: selectedAspectRatio,
         resolution,
+        cost,
+        refunded: false,
         serverSlot: assignedSlotNumber,
         status: 'processing',
         createdAt: Date.now()
       }).catch(() => {});
 
-      // Try real VPS Worker first if configured, else seamless studio preview fallback
-      const workerBase = normalizeProxyUrl(assignedStreamUrl, 0);
-      if (workerBase && !workerBase.includes('15.235.246.137:405')) {
-        dispatchToVpsWorker(workerBase, activeProjectId, newClip);
-      } else {
-        runStudioPreviewRender(activeProjectId, clipId, newClip.ratio);
-      }
+      const workerBase = normalizeWorkerUrl(assignedStreamUrl);
+      dispatchToVpsWorker(workerBase, activeProjectId, newClip);
     }
 
     async function dispatchToVpsWorker(workerBase, projId, clip) {
@@ -1459,6 +1450,7 @@
             customerId: currentSessionUser.id,
             projectId: projId,
             clipId: clip.id,
+            serverSlot: clip.serverSlot || assignedSlotNumber,
             prompt: clip.prompt,
             refImage: clip.refImage,
             aspectRatio: clip.ratio,
@@ -1468,38 +1460,65 @@
           })
         });
         const data = await res.json();
-        if (!data.jobId) throw new Error('Worker unavailable');
-
-        const poll = setInterval(async () => {
-          try {
-            const sr = await fetch(`${workerBase}/api/v1/jobs/${encodeURIComponent(data.jobId)}`);
-            const st = await sr.json();
-            if (st.status === 'completed' && st.videoUrl) {
-              clearInterval(poll);
-              await finalizeProjectClip(projId, clip.id, st.videoUrl);
-            }
-          } catch (e) {
-            clearInterval(poll);
-            runStudioPreviewRender(projId, clip.id, clip.ratio);
-          }
-        }, 3000);
+        if (!res.ok || !data.jobId) {
+          throw new Error(data.error || `VPS Worker HTTP ${res.status}`);
+        }
+        startJobPolling(workerBase, projId, clip.id, data.jobId);
       } catch (err) {
-        runStudioPreviewRender(projId, clip.id, clip.ratio);
+        await failProjectClip(projId, clip.id, err.message);
       }
     }
 
-    function runStudioPreviewRender(projId, clipId, ratio) {
-      setTimeout(async () => {
-        const proj = customerProjects.find(p => p.id === projId);
-        if (!proj) return;
-        const clips = (proj.clips || []).map(c => c.id === clipId ? { ...c, progress: 65 } : c);
-        await db.collection('flow_projects').doc(projId).update({ clips });
-      }, 1500);
+    function startJobPolling(workerBase, projId, clipId, jobId) {
+      if (activePollTimers.has(clipId)) return;
 
-      setTimeout(async () => {
-        const videoUrl = SAMPLE_RENDER_VIDEOS[ratio] || SAMPLE_RENDER_VIDEOS['16:9'];
-        await finalizeProjectClip(projId, clipId, videoUrl);
-      }, 3400);
+      let lastProgress = 15;
+      let consecutivePollErrors = 0;
+
+      const timer = setInterval(async () => {
+        try {
+          const sr = await fetch(`${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}`);
+          if (sr.status === 404) {
+            clearInterval(timer);
+            activePollTimers.delete(clipId);
+            await failProjectClip(projId, clipId, 'Job expired on VPS worker');
+            return;
+          }
+          const st = await sr.json();
+          consecutivePollErrors = 0;
+
+          if (st.status === 'completed' && st.videoUrl) {
+            clearInterval(timer);
+            activePollTimers.delete(clipId);
+            await finalizeProjectClip(projId, clipId, st.videoUrl);
+          } else if (st.status === 'failed') {
+            clearInterval(timer);
+            activePollTimers.delete(clipId);
+            await failProjectClip(projId, clipId, st.error || 'Generation failed on Google Flow');
+          } else if (typeof st.progress === 'number' && st.progress > lastProgress) {
+            lastProgress = st.progress;
+            updateClipProgress(projId, clipId, st.progress, st.slot);
+          }
+        } catch (pollErr) {
+          consecutivePollErrors++;
+          if (consecutivePollErrors >= 6) {
+            clearInterval(timer);
+            activePollTimers.delete(clipId);
+            await failProjectClip(projId, clipId, 'Lost connection to VPS worker');
+          }
+        }
+      }, 3000);
+
+      activePollTimers.set(clipId, timer);
+    }
+
+    async function updateClipProgress(projId, clipId, progress, slotNum) {
+      const proj = customerProjects.find(p => p.id === projId);
+      if (!proj) return;
+      const clips = (proj.clips || []).map(c =>
+        c.id === clipId ? { ...c, progress, serverSlot: slotNum || c.serverSlot } : c
+      );
+      await db.collection('flow_projects').doc(projId).update({ clips }).catch(() => {});
     }
 
     async function finalizeProjectClip(projId, clipId, videoUrl) {
@@ -1513,11 +1532,70 @@
       showStudioToast('Video ready! Click Download to save.');
     }
 
+    /* Atomic Firestore Transaction: Marks clip failed & refunds deducted credits once */
+    async function failProjectClip(projId, clipId, errorMessage) {
+      const projRef = db.collection('flow_projects').doc(projId);
+      let refundedCredits = 0;
+
+      try {
+        refundedCredits = await db.runTransaction(async (tx) => {
+          const projSnap = await tx.get(projRef);
+          if (!projSnap.exists) return 0;
+
+          const pData = projSnap.data() || {};
+          const clips = pData.clips || [];
+          const targetClip = clips.find(c => c.id === clipId);
+          if (!targetClip) return 0;
+
+          // Prevent duplicate refunds
+          if (targetClip.refunded === true || targetClip.status === 'failed') {
+            return 0;
+          }
+
+          const amountToRefund = Math.max(0, Number(targetClip.cost || 0));
+          const updatedClips = clips.map(c =>
+            c.id === clipId
+              ? { ...c, status: 'failed', errorMessage, refunded: amountToRefund > 0 }
+              : c
+          );
+
+          tx.update(projRef, {
+            clips: updatedClips,
+            updatedAtMs: Date.now()
+          });
+
+          const ownerUid = pData.userId || (currentSessionUser && currentSessionUser.id);
+          if (amountToRefund > 0 && ownerUid) {
+            const userRef = db.collection('users').doc(ownerUid);
+            tx.update(userRef, {
+              credits: firebase.firestore.FieldValue.increment(amountToRefund)
+            });
+          }
+
+          return amountToRefund;
+        });
+      } catch (txErr) {
+        console.error('Refund transaction error:', txErr);
+      }
+
+      db.collection('video_jobs').doc(clipId).update({
+        status: 'failed',
+        refunded: refundedCredits > 0,
+        errorMessage
+      }).catch(() => {});
+
+      if (refundedCredits > 0) {
+        showStudioToast(`Generation failed · +${refundedCredits} Cr automatically refunded!`);
+      } else {
+        showStudioToast('Error: ' + errorMessage);
+      }
+    }
+
     function escHtml(s) {
       return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     }
 
-    /* ================= DEVICE MANAGER & QR SCANNER (EXACT SAME) ================= */
+    /* ================= DEVICE MANAGER & QR SCANNER ================= */
     let html5QrCode = null;
     function openDeviceManagerModal() {
       if (!currentSessionUser) return;
@@ -1656,7 +1734,7 @@
       }
     }
 
-    /* ================= FLOATING PILL DRAG & LOGOUT (EXACT SAME) ================= */
+    /* ================= FLOATING PILL DRAG & LOGOUT ================= */
     const dockExpanded = document.getElementById('dock-expanded');
     const dockCollapsed = document.getElementById('dock-collapsed');
 
@@ -1672,6 +1750,8 @@
 
     async function logoutClient() {
       closeProfilePopover();
+      activePollTimers.forEach(t => clearInterval(t));
+      activePollTimers.clear();
       if (currentSessionUser) {
         try {
           const updated = (currentSessionUser.activeDevices || []).filter(d => d.id !== myDeviceId);
