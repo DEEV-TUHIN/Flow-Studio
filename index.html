@@ -1346,24 +1346,16 @@
       if (menu) menu.classList.toggle('hidden');
     }
 
-    async function downloadClipMp4(url, clipId, resLabel) {
-      document.querySelectorAll('.dl-res-menu').forEach(m => m.classList.add('hidden'));
-      if (!url) return;
-      showStudioToast(`Downloading ${resLabel} MP4...`);
-      try {
-        const res = await fetch(url);
-        const blob = await res.blob();
-        const bUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = bUrl;
-        a.download = `GoogleFlow_${clipId}_${resLabel}.mp4`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(bUrl), 4000);
-      } catch (e) {
-        window.open(url, '_blank');
-      }
+    
+    function downloadVideoFast(videoUrl) {
+      const dlUrl = videoUrl + (videoUrl.includes('?') ? '&' : '?') + 'download=1';
+      const frame = document.createElement('iframe');
+      frame.style.display = 'none';
+      frame.src = dlUrl;
+      document.body.appendChild(frame);
+      setTimeout(() => frame.remove(), 15000); 
+    }
+    
     }
 
     async function submitFlowGeneration() {
