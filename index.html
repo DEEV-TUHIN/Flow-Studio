@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title id="page-title">Google Flow Ultra</title>
   <link rel="icon" type="image/png" id="siteFavicon" href="https://i.ibb.co.com/NnssXTJY/Photoshop-Extension-Image.png">
+  <link rel="preconnect" href="https://15-235-246-137.sslip.io" crossorigin>
   
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -1250,7 +1251,7 @@
         let mediaHtml = '';
         if (c.status === 'completed' && c.videoUrl) {
           mediaHtml = `<div class="${frameClass} rounded-xl overflow-hidden bg-black">
-               <video src="${c.videoUrl}" controls autoplay muted loop playsinline class="w-full h-full object-cover"></video>
+               <video src="${c.videoUrl}" controls autoplay muted loop playsinline preload="auto" class="w-full h-full object-cover"></video>
              </div>`;
         } else if (c.status === 'failed') {
           const refundBadge = c.refunded && clipCost > 0
@@ -1346,26 +1347,31 @@
       if (menu) menu.classList.toggle('hidden');
     }
 
-    
-    async function downloadClipMp4(url, clipId, resLabel) {
+    function downloadClipMp4(url, clipId, resLabel) {
       document.querySelectorAll('.dl-res-menu').forEach(m => m.classList.add('hidden'));
       if (!url) return;
-      showStudioToast(`Downloading ${resLabel} MP4...`);
-      try {
-        const res = await fetch(url);
-        const blob = await res.blob();
-        const bUrl = URL.createObjectURL(blob);
+      const fileName = `GoogleFlow_${clipId}_${resLabel}.mp4`;
+      showStudioToast(`Starting instant ${resLabel} MP4 download...`);
+
+      if (url.startsWith('blob:') || url.startsWith('data:')) {
         const a = document.createElement('a');
-        a.href = bUrl;
-        a.download = `GoogleFlow_${clipId}_${resLabel}.mp4`;
+        a.href = url;
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         a.remove();
-        setTimeout(() => URL.revokeObjectURL(bUrl), 4000);
-      } catch (e) {
-        window.open(url, '_blank');
+        return;
       }
-    
+
+      const sep = url.includes('?') ? '&' : '?';
+      const dlUrl = `${url}${sep}download=1&name=${encodeURIComponent(fileName)}`;
+      const dlFrame = document.createElement('iframe');
+      dlFrame.style.display = 'none';
+      dlFrame.src = dlUrl;
+      document.body.appendChild(dlFrame);
+      setTimeout(() => {
+        try { dlFrame.remove(); } catch (e) {}
+      }, 30000);
     }
 
     async function submitFlowGeneration() {
