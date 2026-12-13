@@ -367,21 +367,44 @@
         <div class="pointer-events-auto w-full max-w-3xl flow-dock-glass rounded-3xl p-3.5 sm:p-4 space-y-3">
           
           <!-- Optional Reference Frame Preview (Image-to-Video) -->
-          <div id="ref-frame-bar" class="hidden items-center space-x-2.5 bg-black/60 border border-blue-500/30 px-2.5 py-1.5 rounded-xl w-fit">
-            <img id="ref-frame-img" src="" class="w-8 h-8 rounded-lg object-cover" alt="Frame">
-            <span class="text-[11px] text-blue-300 font-medium">Image-to-Video Frame</span>
-            <button type="button" onclick="clearRefFrame()" class="text-zinc-400 hover:text-white text-xs px-1">✕</button>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div id="ref-frame-bar" class="hidden items-center space-x-2.5 bg-blue-950/50 border border-blue-400/40 px-2.5 py-1.5 rounded-xl w-fit">
+              <img id="ref-frame-img" src="" class="w-9 h-9 rounded-lg object-cover border border-white/15" alt="Frame">
+              <div>
+                <div class="text-[11px] text-blue-200 font-semibold">Image-to-Video Ready</div>
+                <div id="ref-frame-meta" class="text-[9px] text-blue-300/80 font-mono">Reference Frame Attached</div>
+              </div>
+              <button type="button" onclick="clearRefFrame()" class="text-zinc-300 hover:text-white text-xs px-1.5 py-0.5 rounded-lg hover:bg-white/10">✕</button>
+            </div>
+
+            <!-- Quick Style Chips -->
+            <div class="flex items-center gap-1 overflow-x-auto no-scrollbar text-[10px]">
+              <button type="button" onclick="appendStyleTag('Cinematic 4K, photorealistic')" class="px-2 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-zinc-300 whitespace-nowrap transition">+ Cinematic</button>
+              <button type="button" onclick="appendStyleTag('Smooth slow-motion camera')" class="px-2 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-zinc-300 whitespace-nowrap transition">+ Slow-Mo</button>
+              <button type="button" onclick="appendStyleTag('Aerial drone tracking shot')" class="px-2 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-zinc-300 whitespace-nowrap transition">+ Drone</button>
+              <button type="button" onclick="appendStyleTag('Golden hour dramatic lighting')" class="px-2 py-1 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/10 text-zinc-300 whitespace-nowrap transition">+ Golden Hour</button>
+            </div>
           </div>
 
-          <textarea id="flow-prompt-input" rows="2" placeholder="Describe the scene, camera movement, and lighting..."
-            onkeydown="handlePromptBoxKey(event)"
-            class="w-full bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 resize-none focus:outline-none leading-relaxed"></textarea>
+          <div class="relative">
+            <textarea id="flow-prompt-input" rows="2" placeholder="Describe the scene, camera movement, and lighting..."
+              oninput="updatePromptCharCounter()"
+              onkeydown="handlePromptBoxKey(event)"
+              class="w-full bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 resize-none focus:outline-none leading-relaxed pr-24"></textarea>
+            <div class="absolute right-1 bottom-1 flex items-center space-x-1.5">
+              <span id="prompt-char-counter" class="text-[10px] font-mono text-zinc-500">0/750</span>
+              <button type="button" onclick="enhancePromptSmart()" title="Enhance & Optimize Prompt"
+                class="px-2 py-0.5 rounded-full bg-purple-500/20 hover:bg-purple-500/35 border border-purple-400/35 text-[10px] font-semibold text-purple-200 transition">
+                ✦ Enhance
+              </button>
+            </div>
+          </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
             <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <!-- Image-to-Video Frame Upload -->
               <input type="file" id="flow-frame-file" accept="image/*" class="hidden" onchange="handleRefFrameUpload(event)">
-              <button type="button" onclick="document.getElementById('flow-frame-file').click()"
+              <button type="button" id="btn-attach-frame" onclick="document.getElementById('flow-frame-file').click()"
                 class="px-2.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] text-zinc-200 font-medium flex items-center space-x-1 transition">
                 <i data-lucide="image-plus" class="w-3.5 h-3.5 text-blue-400"></i>
                 <span>+ Frame</span>
@@ -409,7 +432,7 @@
                 <option value="Veo 2 Cinematic" data-cost="15">Veo 2 Cinematic (15 Cr)</option>
               </select>
 
-              <!-- Resolution Selector -->
+              <!-- Resolution Selector (UI keeps 1080p/720p/4K options; server renders 720p) -->
               <select id="flow-res-select"
                 class="bg-black/70 border border-white/10 rounded-full px-2.5 py-1.5 text-[11px] text-zinc-200 font-medium focus:outline-none cursor-pointer">
                 <option value="1080p">1080p</option>
@@ -417,15 +440,14 @@
                 <option value="4K">4K</option>
               </select>
 
-              <!-- Duration Selector -->
+              <!-- Duration Locked to 8s Only -->
               <select id="flow-dur-select"
-                class="bg-black/70 border border-white/10 rounded-full px-2.5 py-1.5 text-[11px] text-zinc-200 font-medium focus:outline-none cursor-pointer">
-                <option value="5s">5s</option>
-                <option value="8s">8s</option>
+                class="bg-black/70 border border-white/10 rounded-full px-2.5 py-1.5 text-[11px] text-emerald-300 font-semibold focus:outline-none cursor-pointer">
+                <option value="8s" selected>8s</option>
               </select>
             </div>
 
-            <button type="button" onclick="submitFlowGeneration()"
+            <button type="button" id="btn-submit-gen" onclick="submitFlowGeneration()"
               class="px-4 py-2 rounded-full aurora-btn font-bold text-xs flex items-center space-x-1.5 shadow-lg hover:scale-[1.02] transition">
               <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
               <span>Generate</span>
@@ -815,6 +837,11 @@
 
     function validateUserStatus(user) {
       const err = document.getElementById('login-error');
+      if (user.pendingVerification === true || user.blockedReason === 'PENDING_PAYMENT_VERIFY') {
+        err.textContent = "⏳ আপনার অ্যাকাউন্টের পেমেন্ট ভেরিফিকেশন পেন্ডিং রয়েছে। অ্যাডমিন অ্যাপ্রুভ করলেই লগইন করতে পারবেন।";
+        err.classList.remove('hidden');
+        return false;
+      }
       if (user.active === false) {
         err.textContent = "আপনার অ্যাকাউন্টটি সাময়িক স্থগিত রয়েছে।";
         err.classList.remove('hidden');
@@ -1059,6 +1086,20 @@
       renderProjectsGallery();
     }
 
+    async function syncServerBrowserNewProject() {
+      try {
+        const workerBase = normalizeWorkerUrl(assignedStreamUrl);
+        await fetch(`${workerBase}/api/v1/new-project`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            serverSlot: assignedSlotNumber,
+            customerId: currentSessionUser ? currentSessionUser.id : ''
+          })
+        });
+      } catch (e) {}
+    }
+
     async function createNewProject() {
       if (!currentSessionUser) return;
       const num = customerProjects.length + 1;
@@ -1071,6 +1112,8 @@
       };
       const docRef = await db.collection('flow_projects').add(projData);
       openFlowProject(docRef.id);
+      syncServerBrowserNewProject();
+      showStudioToast(`New Project #${num} synced with Server ${assignedSlotNumber}`);
     }
 
     function openFlowProject(projId) {
@@ -1184,6 +1227,62 @@
       }
     }
 
+    function updatePromptCharCounter() {
+      const inp = document.getElementById('flow-prompt-input');
+      const lbl = document.getElementById('prompt-char-counter');
+      if (!inp || !lbl) return;
+      const len = inp.value.length;
+      lbl.textContent = `${len}/750`;
+      lbl.className = len > 750
+        ? 'text-[10px] font-mono text-amber-400 font-bold'
+        : 'text-[10px] font-mono text-zinc-500';
+    }
+
+    function appendStyleTag(tag) {
+      const inp = document.getElementById('flow-prompt-input');
+      if (!inp) return;
+      const cur = inp.value.trim();
+      if (cur.toLowerCase().includes(tag.toLowerCase())) return;
+      inp.value = cur ? `${cur}, ${tag}` : tag;
+      updatePromptCharCounter();
+      inp.focus();
+    }
+
+    function enhancePromptSmart() {
+      const inp = document.getElementById('flow-prompt-input');
+      if (!inp) return;
+      let txt = inp.value.trim().replace(/\s+/g, ' ');
+      if (!txt) {
+        showStudioToast('Enter a short idea first to enhance');
+        inp.focus();
+        return;
+      }
+      if (txt.length > 720) {
+        txt = txt.slice(0, 720).replace(/[,;\s]+\S*$/, '');
+        inp.value = txt;
+        updatePromptCharCounter();
+        showStudioToast('Long prompt optimized to prevent High-Demand errors');
+        return;
+      }
+      const suffixes = ['cinematic camera motion', 'natural volumetric lighting', 'photorealistic 4K detail'];
+      const missing = suffixes.filter(s => !txt.toLowerCase().includes(s.split(' ')[0]));
+      if (missing.length > 0) {
+        txt = `${txt}, ${missing.slice(0, 2).join(', ')}`;
+      }
+      inp.value = txt.slice(0, 750);
+      updatePromptCharCounter();
+      showStudioToast('Prompt enhanced for smooth generation');
+    }
+
+    function sanitizePromptForFlow(raw) {
+      let clean = String(raw || '').replace(/[
+	]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      if (clean.length > 750) {
+        clean = clean.slice(0, 750).replace(/[,;.\s]+\S*$/, '').trim();
+      }
+      return clean;
+    }
+
     function handleRefFrameUpload(e) {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -1192,15 +1291,20 @@
         const img = new Image();
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const scale = Math.min(1, 420 / img.width);
-          canvas.width = img.width * scale;
-          canvas.height = img.height * scale;
+          const maxDim = 768;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
           canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          attachedRefImage = canvas.toDataURL('image/jpeg', 0.78);
+          attachedRefImage = canvas.toDataURL('image/jpeg', 0.85);
           document.getElementById('ref-frame-img').src = attachedRefImage;
+          const metaEl = document.getElementById('ref-frame-meta');
+          if (metaEl) metaEl.textContent = `${canvas.width}×${canvas.height} · Will sync to Server`;
           document.getElementById('ref-frame-bar').classList.remove('hidden');
           document.getElementById('ref-frame-bar').classList.add('flex');
-          showStudioToast('Reference frame attached');
+          const btnFrame = document.getElementById('btn-attach-frame');
+          if (btnFrame) btnFrame.classList.add('border-blue-400/50', 'bg-blue-500/15', 'text-blue-200');
+          showStudioToast('Image attached for Image-to-Video');
         };
         img.src = ev.target.result;
       };
@@ -1213,6 +1317,8 @@
       document.getElementById('ref-frame-bar').classList.add('hidden');
       document.getElementById('ref-frame-bar').classList.remove('flex');
       document.getElementById('ref-frame-img').src = '';
+      const btnFrame = document.getElementById('btn-attach-frame');
+      if (btnFrame) btnFrame.classList.remove('border-blue-400/50', 'bg-blue-500/15', 'text-blue-200');
     }
 
     function reuseClipSettings(clipId, isRemix) {
@@ -1221,9 +1327,10 @@
       if (!clip) return;
       const inp = document.getElementById('flow-prompt-input');
       inp.value = isRemix ? `${clip.prompt}, cinematic camera motion, dramatic lighting` : clip.prompt;
+      updatePromptCharCounter();
       setFlowRatio(clip.ratio || '16:9');
       document.getElementById('flow-res-select').value = clip.resolution || '1080p';
-      document.getElementById('flow-dur-select').value = clip.duration || '5s';
+      document.getElementById('flow-dur-select').value = '8s';
       inp.focus();
       showStudioToast(isRemix ? 'Remix prompt loaded' : 'Prompt loaded into dock');
     }
@@ -1377,18 +1484,24 @@
     async function submitFlowGeneration() {
       if (!currentSessionUser || !activeProjectId) return;
       const inp = document.getElementById('flow-prompt-input');
-      const prompt = inp.value.trim();
-      if (!prompt) {
+      const rawPrompt = inp.value.trim();
+      if (!rawPrompt) {
         showStudioToast('Please enter a prompt first');
         inp.focus();
         return;
       }
 
+      const wasTrimmed = rawPrompt.length > 750;
+      const prompt = sanitizePromptForFlow(rawPrompt);
+      if (wasTrimmed) {
+        showStudioToast('Long prompt optimized (750 chars) to avoid High-Demand error');
+      }
+
       const modelSel = document.getElementById('flow-model-select');
       const modelName = modelSel.value || 'Veo 3.1 Fast';
       const cost = Number(modelSel.selectedOptions[0]?.dataset.cost || 10);
-      const resolution = document.getElementById('flow-res-select').value;
-      const duration = document.getElementById('flow-dur-select').value;
+      const selectedUiRes = document.getElementById('flow-res-select').value || '1080p';
+      const duration = '8s';
 
       const currentCredits = Number(currentSessionUser.credits ?? 5000);
       if (currentCredits < cost) {
@@ -1400,13 +1513,15 @@
       if (!proj) return;
 
       const clipId = 'clip_' + Date.now();
+      const framePayload = attachedRefImage || '';
       const newClip = {
         id: clipId,
         prompt,
-        refImage: attachedRefImage || '',
+        refImage: framePayload,
         ratio: selectedAspectRatio,
         model: modelName,
-        resolution,
+        resolution: selectedUiRes,
+        serverResolution: '720p',
         duration,
         cost,
         refunded: false,
@@ -1418,6 +1533,7 @@
 
       const updatedClips = [newClip, ...(proj.clips || [])];
       inp.value = '';
+      updatePromptCharCounter();
       clearRefFrame();
 
       // Atomically deduct credits
@@ -1435,9 +1551,12 @@
         userId: currentSessionUser.id,
         userEmail: currentSessionUser.email,
         prompt,
+        hasRefImage: Boolean(framePayload),
         model: modelName,
         ratio: selectedAspectRatio,
-        resolution,
+        resolution: '720p',
+        requestedResolution: selectedUiRes,
+        duration: '8s',
         cost,
         refunded: false,
         serverSlot: assignedSlotNumber,
@@ -1459,12 +1578,12 @@
             projectId: projId,
             clipId: clip.id,
             serverSlot: clip.serverSlot || assignedSlotNumber,
-            prompt: clip.prompt,
-            refImage: clip.refImage,
-            aspectRatio: clip.ratio,
-            model: clip.model,
-            resolution: clip.resolution,
-            duration: clip.duration
+            prompt: sanitizePromptForFlow(clip.prompt),
+            refImage: clip.refImage || '',
+            aspectRatio: clip.ratio || '16:9',
+            model: clip.model || 'Veo 3.1 Fast',
+            resolution: '720p',
+            duration: '8s'
           })
         });
         const data = await res.json();
