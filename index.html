@@ -1086,37 +1086,46 @@
       renderProjectsGallery();
     }
 
-    async function syncServerBrowserNewProject() {
+    async function syncServerBrowserNewProject(projId, projTitle, forceNewTab = true) {
       try {
         const workerBase = normalizeWorkerUrl(assignedStreamUrl);
-        await fetch(`${workerBase}/api/v1/new-project`, {
+        const res = await fetch(`${workerBase}/api/v1/new-project`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             serverSlot: assignedSlotNumber,
-            customerId: currentSessionUser ? currentSessionUser.id : ''
+            customerId: currentSessionUser ? currentSessionUser.id : '',
+            customerEmail: currentSessionUser ? currentSessionUser.email : '',
+            projectId: projId || activeProjectId || '',
+            projectTitle: projTitle || '',
+            forceNewTab: Boolean(forceNewTab)
           })
         });
+        const data = await res.json().catch(() => ({}));
+        if (data && data.ok && data.tabIndex) {
+          showStudioToast(`Dedicated Tab #${data.tabIndex} opened on Server ${data.slot || assignedSlotNumber}`);
+        }
       } catch (e) {}
     }
 
     async function createNewProject() {
       if (!currentSessionUser) return;
       const num = customerProjects.length + 1;
+      const projTitle = `Untitled Project #${num}`;
       const projData = {
         userId: currentSessionUser.id,
         userEmail: currentSessionUser.email,
-        title: `Untitled Project #${num}`,
+        title: projTitle,
         updatedAtMs: Date.now(),
         clips: []
       };
       const docRef = await db.collection('flow_projects').add(projData);
-      openFlowProject(docRef.id);
-      syncServerBrowserNewProject();
-      showStudioToast(`New Project #${num} synced with Server ${assignedSlotNumber}`);
+      openFlowProject(docRef.id, true);
+      showStudioToast(`Opening new Google Flow tab on Server ${assignedSlotNumber}...`);
+      syncServerBrowserNewProject(docRef.id, projTitle, true);
     }
 
-    function openFlowProject(projId) {
+    function openFlowProject(projId, skipEnsureSync = false) {
       activeProjectId = projId;
       const proj = customerProjects.find(p => p.id === projId);
       document.getElementById('flow-projects-view').classList.add('hidden');
@@ -1131,6 +1140,9 @@
       titleInp.value = proj ? proj.title : 'Untitled Project';
       renderWorkspaceClips();
       renderIcons();
+      if (!skipEnsureSync && projId) {
+        syncServerBrowserNewProject(projId, proj ? proj.title : 'Project', false);
+      }
     }
 
     async function renameCurrentProject(newName) {
@@ -1275,8 +1287,7 @@
     }
 
     function sanitizePromptForFlow(raw) {
-      let clean = String(raw || '').replace(/[
-	]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      let clean = String(raw || '').replace(/\s+/g, ' ').trim();
       if (clean.length > 750) {
         clean = clean.slice(0, 750).replace(/[,;.\s]+\S*$/, '').trim();
       }
@@ -1575,6 +1586,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             customerId: currentSessionUser.id,
+            customerEmail: currentSessionUser.email || '',
             projectId: projId,
             clipId: clip.id,
             serverSlot: clip.serverSlot || assignedSlotNumber,
