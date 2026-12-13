@@ -388,13 +388,11 @@
 
           <div class="relative">
             <textarea id="flow-prompt-input" rows="2" placeholder="Describe the scene, camera movement, and lighting..."
-              oninput="updatePromptCharCounter()"
               onkeydown="handlePromptBoxKey(event)"
-              class="w-full bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 resize-none focus:outline-none leading-relaxed pr-24"></textarea>
+              class="w-full bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 resize-none focus:outline-none leading-relaxed pr-20"></textarea>
             <div class="absolute right-1 bottom-1 flex items-center space-x-1.5">
-              <span id="prompt-char-counter" class="text-[10px] font-mono text-zinc-500">0/750</span>
-              <button type="button" onclick="enhancePromptSmart()" title="Enhance & Optimize Prompt"
-                class="px-2 py-0.5 rounded-full bg-purple-500/20 hover:bg-purple-500/35 border border-purple-400/35 text-[10px] font-semibold text-purple-200 transition">
+              <button type="button" onclick="enhancePromptSmart()" title="Enhance Prompt"
+                class="px-2.5 py-0.5 rounded-full bg-purple-500/20 hover:bg-purple-500/35 border border-purple-400/35 text-[10px] font-semibold text-purple-200 transition">
                 ✦ Enhance
               </button>
             </div>
@@ -1239,16 +1237,7 @@
       }
     }
 
-    function updatePromptCharCounter() {
-      const inp = document.getElementById('flow-prompt-input');
-      const lbl = document.getElementById('prompt-char-counter');
-      if (!inp || !lbl) return;
-      const len = inp.value.length;
-      lbl.textContent = `${len}/750`;
-      lbl.className = len > 750
-        ? 'text-[10px] font-mono text-amber-400 font-bold'
-        : 'text-[10px] font-mono text-zinc-500';
-    }
+    let attachedRefThumb = '';
 
     function appendStyleTag(tag) {
       const inp = document.getElementById('flow-prompt-input');
@@ -1256,7 +1245,6 @@
       const cur = inp.value.trim();
       if (cur.toLowerCase().includes(tag.toLowerCase())) return;
       inp.value = cur ? `${cur}, ${tag}` : tag;
-      updatePromptCharCounter();
       inp.focus();
     }
 
@@ -1269,29 +1257,17 @@
         inp.focus();
         return;
       }
-      if (txt.length > 720) {
-        txt = txt.slice(0, 720).replace(/[,;\s]+\S*$/, '');
-        inp.value = txt;
-        updatePromptCharCounter();
-        showStudioToast('Long prompt optimized to prevent High-Demand errors');
-        return;
-      }
       const suffixes = ['cinematic camera motion', 'natural volumetric lighting', 'photorealistic 4K detail'];
       const missing = suffixes.filter(s => !txt.toLowerCase().includes(s.split(' ')[0]));
       if (missing.length > 0) {
         txt = `${txt}, ${missing.slice(0, 2).join(', ')}`;
       }
-      inp.value = txt.slice(0, 750);
-      updatePromptCharCounter();
-      showStudioToast('Prompt enhanced for smooth generation');
+      inp.value = txt;
+      showStudioToast('Prompt enhanced');
     }
 
     function sanitizePromptForFlow(raw) {
-      let clean = String(raw || '').replace(/\s+/g, ' ').trim();
-      if (clean.length > 750) {
-        clean = clean.slice(0, 750).replace(/[,;.\s]+\S*$/, '').trim();
-      }
-      return clean;
+      return String(raw || '').replace(/\s+/g, ' ').trim();
     }
 
     function handleRefFrameUpload(e) {
@@ -1301,16 +1277,26 @@
       reader.onload = (ev) => {
         const img = new Image();
         img.onload = () => {
+          // 1. Server payload image (640px max, crisp quality, compact enough for fast POST)
           const canvas = document.createElement('canvas');
-          const maxDim = 768;
+          const maxDim = 640;
           const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
           canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          attachedRefImage = canvas.toDataURL('image/jpeg', 0.85);
+          attachedRefImage = canvas.toDataURL('image/jpeg', 0.82);
+
+          // 2. Lightweight Firestore preview thumbnail (160px) so project doc never exceeds 1MB
+          const tCanvas = document.createElement('canvas');
+          const tScale = Math.min(1, 160 / Math.max(img.width, img.height));
+          tCanvas.width = Math.round(img.width * tScale);
+          tCanvas.height = Math.round(img.height * tScale);
+          tCanvas.getContext('2d').drawImage(img, 0, 0, tCanvas.width, tCanvas.height);
+          attachedRefThumb = tCanvas.toDataURL('image/jpeg', 0.7);
+
           document.getElementById('ref-frame-img').src = attachedRefImage;
           const metaEl = document.getElementById('ref-frame-meta');
-          if (metaEl) metaEl.textContent = `${canvas.width}×${canvas.height} · Will sync to Server`;
+          if (metaEl) metaEl.textContent = `${canvas.width}×${canvas.height} · Ready for Server`;
           document.getElementById('ref-frame-bar').classList.remove('hidden');
           document.getElementById('ref-frame-bar').classList.add('flex');
           const btnFrame = document.getElementById('btn-attach-frame');
@@ -1325,6 +1311,7 @@
 
     function clearRefFrame() {
       attachedRefImage = '';
+      attachedRefThumb = '';
       document.getElementById('ref-frame-bar').classList.add('hidden');
       document.getElementById('ref-frame-bar').classList.remove('flex');
       document.getElementById('ref-frame-img').src = '';
@@ -1338,7 +1325,6 @@
       if (!clip) return;
       const inp = document.getElementById('flow-prompt-input');
       inp.value = isRemix ? `${clip.prompt}, cinematic camera motion, dramatic lighting` : clip.prompt;
-      updatePromptCharCounter();
       setFlowRatio(clip.ratio || '16:9');
       document.getElementById('flow-res-select').value = clip.resolution || '1080p';
       document.getElementById('flow-dur-select').value = '8s';
@@ -1495,17 +1481,11 @@
     async function submitFlowGeneration() {
       if (!currentSessionUser || !activeProjectId) return;
       const inp = document.getElementById('flow-prompt-input');
-      const rawPrompt = inp.value.trim();
-      if (!rawPrompt) {
+      const prompt = sanitizePromptForFlow(inp.value);
+      if (!prompt) {
         showStudioToast('Please enter a prompt first');
         inp.focus();
         return;
-      }
-
-      const wasTrimmed = rawPrompt.length > 750;
-      const prompt = sanitizePromptForFlow(rawPrompt);
-      if (wasTrimmed) {
-        showStudioToast('Long prompt optimized (750 chars) to avoid High-Demand error');
       }
 
       const modelSel = document.getElementById('flow-model-select');
@@ -1524,11 +1504,12 @@
       if (!proj) return;
 
       const clipId = 'clip_' + Date.now();
-      const framePayload = attachedRefImage || '';
+      const fullFramePayload = attachedRefImage || '';
+      const thumbPreview = attachedRefThumb || fullFramePayload;
       const newClip = {
         id: clipId,
         prompt,
-        refImage: framePayload,
+        refImage: thumbPreview,
         ratio: selectedAspectRatio,
         model: modelName,
         resolution: selectedUiRes,
@@ -1544,10 +1525,9 @@
 
       const updatedClips = [newClip, ...(proj.clips || [])];
       inp.value = '';
-      updatePromptCharCounter();
       clearRefFrame();
 
-      // Atomically deduct credits
+      // Atomically deduct credits & save lightweight clip metadata
       await db.collection('users').doc(currentSessionUser.id).update({
         credits: firebase.firestore.FieldValue.increment(-cost)
       });
@@ -1562,7 +1542,7 @@
         userId: currentSessionUser.id,
         userEmail: currentSessionUser.email,
         prompt,
-        hasRefImage: Boolean(framePayload),
+        hasRefImage: Boolean(fullFramePayload),
         model: modelName,
         ratio: selectedAspectRatio,
         resolution: '720p',
@@ -1575,11 +1555,15 @@
         createdAt: Date.now()
       }).catch(() => {});
 
+      if (fullFramePayload) {
+        showStudioToast(`Uploading Image & Prompt to Server ${assignedSlotNumber}...`);
+      }
+
       const workerBase = normalizeWorkerUrl(assignedStreamUrl);
-      dispatchToVpsWorker(workerBase, activeProjectId, newClip);
+      dispatchToVpsWorker(workerBase, activeProjectId, newClip, fullFramePayload);
     }
 
-    async function dispatchToVpsWorker(workerBase, projId, clip) {
+    async function dispatchToVpsWorker(workerBase, projId, clip, fullFramePayload = '') {
       try {
         const res = await fetch(`${workerBase}/api/v1/jobs`, {
           method: 'POST',
@@ -1591,7 +1575,7 @@
             clipId: clip.id,
             serverSlot: clip.serverSlot || assignedSlotNumber,
             prompt: sanitizePromptForFlow(clip.prompt),
-            refImage: clip.refImage || '',
+            refImage: fullFramePayload || clip.refImage || '',
             aspectRatio: clip.ratio || '16:9',
             model: clip.model || 'Veo 3.1 Fast',
             resolution: '720p',
