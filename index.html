@@ -742,6 +742,7 @@
     let assignedSlotNumber = 1;
     const liveProxySlots = { 1: null, 2: null, 3: null };
     const activePollTimers = new Map();
+    const inFlightDispatches = new Set();
 
     const authScreen = document.getElementById('auth-screen');
     const mainStudio = document.getElementById('main-studio');
@@ -1009,7 +1010,7 @@
           const workerBase = normalizeWorkerUrl(assignedStreamUrl);
           for (const proj of customerProjects) {
             for (const c of (proj.clips || [])) {
-              if (c.status === 'processing' && !activePollTimers.has(c.id)) {
+              if (c.status === 'processing' && !activePollTimers.has(c.id) && !inFlightDispatches.has(c.id)) {
                 startJobPolling(workerBase, proj.id, c.id, c.id);
               }
             }
@@ -1084,28 +1085,6 @@
       renderProjectsGallery();
     }
 
-    async function syncServerBrowserNewProject(projId, projTitle, forceNewTab = true) {
-      try {
-        const workerBase = normalizeWorkerUrl(assignedStreamUrl);
-        const res = await fetch(`${workerBase}/api/v1/new-project`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            serverSlot: assignedSlotNumber,
-            customerId: currentSessionUser ? currentSessionUser.id : '',
-            customerEmail: currentSessionUser ? currentSessionUser.email : '',
-            projectId: projId || activeProjectId || '',
-            projectTitle: projTitle || '',
-            forceNewTab: Boolean(forceNewTab)
-          })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (data && data.ok && data.tabIndex) {
-          showStudioToast(`Dedicated Tab #${data.tabIndex} opened on Server ${data.slot || assignedSlotNumber}`);
-        }
-      } catch (e) {}
-    }
-
     async function createNewProject() {
       if (!currentSessionUser) return;
       const num = customerProjects.length + 1;
@@ -1118,12 +1097,11 @@
         clips: []
       };
       const docRef = await db.collection('flow_projects').add(projData);
-      openFlowProject(docRef.id, true);
-      showStudioToast(`Opening new Google Flow tab on Server ${assignedSlotNumber}...`);
-      syncServerBrowserNewProject(docRef.id, projTitle, true);
+      openFlowProject(docRef.id);
+      showStudioToast(`Created ${projTitle}`);
     }
 
-    function openFlowProject(projId, skipEnsureSync = false) {
+    function openFlowProject(projId) {
       activeProjectId = projId;
       const proj = customerProjects.find(p => p.id === projId);
       document.getElementById('flow-projects-view').classList.add('hidden');
@@ -1138,9 +1116,6 @@
       titleInp.value = proj ? proj.title : 'Untitled Project';
       renderWorkspaceClips();
       renderIcons();
-      if (!skipEnsureSync && projId) {
-        syncServerBrowserNewProject(projId, proj ? proj.title : 'Project', false);
-      }
     }
 
     async function renameCurrentProject(newName) {
@@ -1559,11 +1534,13 @@
         showStudioToast(`Uploading Image & Prompt to Server ${assignedSlotNumber}...`);
       }
 
+      inFlightDispatches.add(clipId);
       const workerBase = normalizeWorkerUrl(assignedStreamUrl);
       dispatchToVpsWorker(workerBase, activeProjectId, newClip, fullFramePayload);
     }
 
     async function dispatchToVpsWorker(workerBase, projId, clip, fullFramePayload = '') {
+      inFlightDispatches.add(clip.id);
       try {
         const res = await fetch(`${workerBase}/api/v1/jobs`, {
           method: 'POST',
@@ -1583,11 +1560,13 @@
           })
         });
         const data = await res.json();
+        inFlightDispatches.delete(clip.id);
         if (!res.ok || !data.jobId) {
           throw new Error(data.error || `VPS Worker HTTP ${res.status}`);
         }
         startJobPolling(workerBase, projId, clip.id, data.jobId);
       } catch (err) {
+        inFlightDispatches.delete(clip.id);
         await failProjectClip(projId, clip.id, err.message);
       }
     }
