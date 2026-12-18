@@ -1265,7 +1265,36 @@
     if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
     const db = firebase.firestore();
 
-    function renderIcons() { try { if (window.lucide) lucide.createIcons(); } catch (e) {} }
+    function withTimeout(promise, ms = 12000, label = 'সার্ভার রিকোয়েস্ট') {
+      let timerId = null;
+      const timeoutP = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error(`${label} টাইমআউট হয়েছে (${Math.round(ms / 1000)}s)।`)), ms);
+      });
+      return Promise.race([promise, timeoutP]).finally(() => {
+        if (timerId) clearTimeout(timerId);
+      });
+    }
+
+    async function fetchWithTimeout(url, options = {}, ms = 10000) {
+      if (typeof AbortController === 'undefined') return fetch(url, options);
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), ms);
+      try {
+        return await fetch(url, { ...options, signal: ctrl.signal });
+      } finally {
+        clearTimeout(tid);
+      }
+    }
+
+    function renderIcons(rootEl) {
+      try {
+        if (!window.lucide) return;
+        if (rootEl && typeof lucide.createIcons === 'function') {
+          try { lucide.createIcons({ root: rootEl }); return; } catch (e) {}
+        }
+        lucide.createIcons();
+      } catch (e) {}
+    }
 
     function escHtml(str) {
       return String(str || '').replace(/[&<>"']/g, m => ({
@@ -1363,6 +1392,9 @@
     const liveProxySlots = { 1: null, 2: null, 3: null };
     const activePollTimers = new Map();
     const inFlightDispatches = new Set();
+    const lastProgressSyncMap = new Map();
+    let isGeneratingSubmit = false;
+    let workspaceRenderRaf = null;
 
     let customerProjects = [];
     let activeProjectId = null;
@@ -1662,7 +1694,7 @@
     }
     db.collection('settings').doc('admin_privacy').onSnapshot(doc => {
       setPrivacyBlackout(doc.exists && doc.data().active === true);
-    });
+    }, err => console.warn('admin_privacy error:', err));
 
     db.collection('settings').doc('maintenance').onSnapshot(doc => {
       if (!doc.exists) return;
@@ -1677,7 +1709,7 @@
         screen.classList.add('hidden');
         screen.classList.remove('flex');
       }
-    });
+    }, err => console.warn('maintenance error:', err));
 
     db.collection('settings').doc('site_config').onSnapshot(doc => {
       if (!doc.exists) return;
@@ -1695,7 +1727,7 @@
         document.getElementById('login-logo-container').innerHTML = imgTag;
         document.getElementById('home-brand-icon').innerHTML = imgTag;
       }
-    });
+    }, err => console.warn('site_config error:', err));
 
     /* ================= SERVER SLOTS SYNC (v6 intact) ================= */
     db.collection('server_slots').onSnapshot(snap => {
@@ -1714,7 +1746,7 @@
           }
         }
       });
-    });
+    }, err => console.warn('server_slots error:', err));
 
     async function resolveMultiUserProxyServer(preferredSlot) {
       const pref = Number(preferredSlot || localStorage.getItem('flow_preferred_slot') || 1);
@@ -1787,7 +1819,7 @@
         renderAdminModelMenus();
         updatePromptPill();
         if (currentSessionUser) syncProfileDetails(currentSessionUser);
-      });
+      }, err => console.warn('models error:', err));
     }
 
     function renderAdminModelMenus() {
@@ -2094,8 +2126,14 @@
       const email = document.getElementById('login-email').value.trim().toLowerCase();
       const password = document.getElementById('login-password').value;
 
+      const loginSubBtn = e.target.querySelector('button[type="submit"]');
+      if (loginSubBtn) loginSubBtn.disabled = true;
       try {
-        const snap = await db.collection('users').where('email', '==', email).get();
+        const snap = await withTimeout(
+          db.collection('users').where('email', '==', email).limit(1).get(),
+          10000,
+          'লগইন যাচাই'
+        );
         if (snap.empty) {
           err.textContent = "অ্যাকাউন্ট পাওয়া যায়নি!";
           err.classList.remove('hidden');
@@ -2132,6 +2170,8 @@
       } catch (loginErr) {
         err.textContent = loginErr.message || "লগইন ত্রুটি হয়েছে!";
         err.classList.remove('hidden');
+      } finally {
+        if (loginSubBtn) loginSubBtn.disabled = false;
       }
     });
 
@@ -2243,7 +2283,7 @@
           alert("আপনার এই ডিভাইসটির সেশন লগআউট করা হয়েছে।");
           logoutClient();
         }
-      });
+      }, err => console.warn('user doc listener error:', err));
 
       switchView('home');
       renderIcons();
@@ -2270,12 +2310,16 @@
             }
           }
 
-          if (state.view === 'workspace' && activeProjectId) {
-            renderSavedWorkspaceItems();
-          } else {
-            renderHomeProjects();
-          }
-        });
+          if (workspaceRenderRaf) cancelAnimationFrame(workspaceRenderRaf);
+          workspaceRenderRaf = requestAnimationFrame(() => {
+            workspaceRenderRaf = null;
+            if (state.view === 'workspace' && activeProjectId) {
+              renderSavedWorkspaceItems();
+            } else {
+              renderHomeProjects();
+            }
+          });
+        }, err => console.warn('flow_projects error:', err));
     }
 
     function formatProjectTimestamp(date = new Date()) {
@@ -2378,7 +2422,7 @@
         const dateStr = proj.updatedAtMs ? new Date(proj.updatedAtMs).toLocaleDateString() : 'Today';
 
         const previewHtml = readyClip
-          ? `<video src="${readyClip.videoUrl}" muted loop playsinline onmouseover="this.play().catch(()=>{})" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`
+          ? `<video src="${readyClip.videoUrl}" preload="none" muted loop playsinline onmouseover="this.play().catch(()=>{})" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`
           : (latestClip && latestClip.refImage
               ? `<img src="${latestClip.refImage}" class="w-full h-full object-cover opacity-60" alt="Frame" />`
               : `<div class="w-full h-full bg-gradient-to-br from-[#121926] via-[#131418] to-[#0a0a0c] flex items-center justify-center">
@@ -2537,7 +2581,7 @@
           <div data-prompt="${escHtml((c.prompt || '').toLowerCase())}"
             class="generating-card-box rounded-[24px] p-5 ${aspectCls} w-full flex flex-col justify-between transition-all">
             <div class="flex items-start justify-between gap-2 relative z-10">
-              <span class="text-[22px] font-normal text-neutral-200 tracking-tight leading-none tabular-nums">${c.progress || 15}%</span>
+              <span data-clip-progress="${escHtml(c.id)}" class="text-[22px] font-normal text-neutral-200 tracking-tight leading-none tabular-nums">${c.progress || 15}%</span>
               <span class="px-2 py-0.5 rounded-full bg-black/40 border border-white/10 text-[10px] text-neutral-300">Server ${c.serverSlot || assignedSlotNumber}</span>
             </div>
             <div class="flex items-end justify-between gap-2 relative z-10">
@@ -2767,6 +2811,10 @@
     /* ================= GENERATION & VPS WORKER (UI Demo -> Server ALWAYS Video • 720p • 8s) ================= */
     async function handleGenerate() {
       if (!currentSessionUser || !activeProjectId) return;
+      if (isGeneratingSubmit) {
+        showToast('Please wait, submitting previous request...');
+        return;
+      }
       const inp = document.getElementById('prompt-input');
       let prompt = String(inp.value || '').replace(/\s+/g, ' ').trim();
       if (!prompt) {
@@ -2824,17 +2872,33 @@
       };
 
       const updatedClips = [newClip, ...(proj.clips || [])];
+      const genBtn = document.getElementById('generate-btn');
+      isGeneratingSubmit = true;
+      if (genBtn) genBtn.disabled = true;
+
+      try {
+        // Atomic single round-trip: credit deduction + clip creation succeed or fail together
+        const batch = db.batch();
+        batch.update(db.collection('users').doc(currentSessionUser.id), {
+          credits: firebase.firestore.FieldValue.increment(-cost)
+        });
+        batch.update(db.collection('flow_projects').doc(activeProjectId), {
+          clips: updatedClips,
+          updatedAtMs: Date.now()
+        });
+        await withTimeout(batch.commit(), 12000, 'জেনারেশন সাবমিট');
+      } catch (batchErr) {
+        isGeneratingSubmit = false;
+        if (genBtn) genBtn.disabled = false;
+        showToast('Failed to start generation: ' + (batchErr.message || batchErr));
+        return;
+      }
+
       inp.value = '';
       clearPromptAttachments();
       autoResizePrompt(inp);
-
-      await db.collection('users').doc(currentSessionUser.id).update({
-        credits: firebase.firestore.FieldValue.increment(-cost)
-      });
-      await db.collection('flow_projects').doc(activeProjectId).update({
-        clips: updatedClips,
-        updatedAtMs: Date.now()
-      });
+      isGeneratingSubmit = false;
+      if (genBtn) genBtn.disabled = false;
 
       db.collection('video_jobs').doc(clipId).set({
         clipId,
@@ -2872,7 +2936,7 @@
       inFlightDispatches.add(clip.id);
       try {
         // STRICT SERVER CONTRACT: Always Video • 720p • 8s regardless of UI demo selections
-        const res = await fetch(`${workerBase}/api/v1/jobs`, {
+        const res = await fetchWithTimeout(`${workerBase}/api/v1/jobs`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2889,7 +2953,7 @@
             resolution: '720p',
             duration: '8s'
           })
-        });
+        }, fullFramePayload ? 25000 : 15000);
         const data = await res.json();
         inFlightDispatches.delete(clip.id);
         if (!res.ok || !data.jobId) {
@@ -2898,7 +2962,10 @@
         startJobPolling(workerBase, projId, clip.id, data.jobId);
       } catch (err) {
         inFlightDispatches.delete(clip.id);
-        await failProjectClip(projId, clip.id, err.message);
+        const errMsg = err?.name === 'AbortError'
+          ? 'VPS worker request timed out (server busy)'
+          : (err.message || String(err));
+        await failProjectClip(projId, clip.id, errMsg);
       }
     }
 
@@ -2906,13 +2973,29 @@
       if (activePollTimers.has(clipId)) return;
       let lastProgress = 15;
       let consecutivePollErrors = 0;
+      let stopped = false;
 
-      const timer = setInterval(async () => {
+      const scheduleNext = () => {
+        if (stopped || !activePollTimers.has(clipId)) return;
+        const delayMs = document.hidden ? 12000 : 6500;
+        const nextTid = setTimeout(pollOnce, delayMs);
+        activePollTimers.set(clipId, nextTid);
+      };
+
+      const stopPoll = () => {
+        stopped = true;
+        const t = activePollTimers.get(clipId);
+        if (t) clearTimeout(t);
+        activePollTimers.delete(clipId);
+        lastProgressSyncMap.delete(clipId);
+      };
+
+      const pollOnce = async () => {
+        if (stopped || !activePollTimers.has(clipId)) return;
         try {
-          const sr = await fetch(`${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}`);
+          const sr = await fetchWithTimeout(`${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' }, 8000);
           if (sr.status === 404) {
-            clearInterval(timer);
-            activePollTimers.delete(clipId);
+            stopPoll();
             await failProjectClip(projId, clipId, 'Job expired on VPS worker');
             return;
           }
@@ -2920,13 +3003,13 @@
           consecutivePollErrors = 0;
 
           if (st.status === 'completed' && st.videoUrl) {
-            clearInterval(timer);
-            activePollTimers.delete(clipId);
+            stopPoll();
             await finalizeProjectClip(projId, clipId, st.videoUrl);
+            return;
           } else if (st.status === 'failed') {
-            clearInterval(timer);
-            activePollTimers.delete(clipId);
+            stopPoll();
             await failProjectClip(projId, clipId, st.error || 'Generation failed on Google Flow');
+            return;
           } else if (typeof st.progress === 'number' && st.progress > lastProgress) {
             lastProgress = st.progress;
             updateClipProgress(projId, clipId, st.progress, st.slot);
@@ -2934,34 +3017,54 @@
         } catch (pollErr) {
           consecutivePollErrors++;
           if (consecutivePollErrors >= 6) {
-            clearInterval(timer);
-            activePollTimers.delete(clipId);
+            stopPoll();
             await failProjectClip(projId, clipId, 'Lost connection to VPS worker');
+            return;
           }
         }
-      }, 3000);
+        scheduleNext();
+      };
 
-      activePollTimers.set(clipId, timer);
+      // Reserve slot immediately & schedule first non-overlapping poll
+      const initTid = setTimeout(pollOnce, 5000);
+      activePollTimers.set(clipId, initTid);
     }
 
-    async function updateClipProgress(projId, clipId, progress, slotNum) {
+    function updateClipProgress(projId, clipId, progress, slotNum) {
       const proj = customerProjects.find(p => p.id === projId);
       if (!proj) return;
-      const clips = (proj.clips || []).map(c =>
-        c.id === clipId ? { ...c, progress, serverSlot: slotNum || c.serverSlot } : c
+      const safeProg = Math.max(0, Math.min(99, Math.round(progress)));
+      proj.clips = (proj.clips || []).map(c =>
+        c.id === clipId ? { ...c, progress: safeProg, serverSlot: slotNum || c.serverSlot } : c
       );
-      await db.collection('flow_projects').doc(projId).update({ clips }).catch(() => {});
+
+      // Zero-write instant DOM update
+      const progEl = document.querySelector(`[data-clip-progress="${clipId}"]`);
+      if (progEl) progEl.textContent = `${safeProg}%`;
+
+      // Throttle Firestore writes heavily (only on >=25% jump OR >=18s elapsed)
+      const nowMs = Date.now();
+      const prev = lastProgressSyncMap.get(clipId) || { progress: 15, at: 0 };
+      if ((safeProg - prev.progress) >= 25 || (nowMs - prev.at) >= 18000) {
+        lastProgressSyncMap.set(clipId, { progress: safeProg, at: nowMs });
+        db.collection('flow_projects').doc(projId).update({ clips: proj.clips }).catch(() => {});
+      }
     }
 
     async function finalizeProjectClip(projId, clipId, videoUrl) {
-      const projDoc = await db.collection('flow_projects').doc(projId).get();
-      if (!projDoc.exists) return;
-      const clips = (projDoc.data().clips || []).map(c =>
-        c.id === clipId ? { ...c, status: 'completed', progress: 100, videoUrl } : c
-      );
-      await db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() });
-      db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
-      showToast('Video ready! Click card to preview or download.');
+      try {
+        const projDoc = await withTimeout(db.collection('flow_projects').doc(projId).get(), 10000, 'প্রজেক্ট লোড');
+        if (!projDoc.exists) return;
+        const clips = (projDoc.data().clips || []).map(c =>
+          c.id === clipId ? { ...c, status: 'completed', progress: 100, videoUrl } : c
+        );
+        await withTimeout(db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() }), 12000, 'ভিডিও সেভ');
+        db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
+        showToast('Video ready! Click card to preview or download.');
+      } catch (err) {
+        console.error('finalizeProjectClip error:', err);
+        showToast('Video completed, reload to refresh list');
+      }
     }
 
     async function failProjectClip(projId, clipId, errorMessage) {
@@ -2969,7 +3072,7 @@
       let refundedCredits = 0;
 
       try {
-        refundedCredits = await db.runTransaction(async (tx) => {
+        refundedCredits = await withTimeout(db.runTransaction(async (tx) => {
           const projSnap = await tx.get(projRef);
           if (!projSnap.exists) return 0;
 
@@ -2993,7 +3096,7 @@
             });
           }
           return amountToRefund;
-        });
+        }), 12000, 'রিফান্ড আপডেট');
       } catch (txErr) {
         console.error('Refund transaction error:', txErr);
       }
@@ -3360,9 +3463,12 @@
       closeProfilePopover();
       closeFlowSettings();
       closeVideoEditor();
-      activePollTimers.forEach(t => clearInterval(t));
+      activePollTimers.forEach(t => { clearTimeout(t); clearInterval(t); });
       activePollTimers.clear();
       inFlightDispatches.clear();
+      lastProgressSyncMap.clear();
+      isGeneratingSubmit = false;
+      if (workspaceRenderRaf) { cancelAnimationFrame(workspaceRenderRaf); workspaceRenderRaf = null; }
       if (currentSessionUser) {
         try {
           const updated = (currentSessionUser.activeDevices || []).filter(d => d.id !== myDeviceId);
