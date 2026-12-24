@@ -696,7 +696,7 @@
         <div id="prompt-bar-anchor">
           <!-- FLOATING SETTINGS POPOVER MENU -->
           <div id="settings-popover" onclick="event.stopPropagation()" class="hidden popover-animate absolute bottom-[calc(100%+12px)] right-0 sm:right-12 w-[316px] sm:w-[336px] rounded-[22px] bg-[#18181a] border border-[#2c2c30] shadow-[0_24px_60px_rgba(0,0,0,0.95)] p-3.5 z-50">
-            <!-- Top Segmented Tabs: Image (UI Demo) vs Video -->
+            <!-- Top Segmented Tabs: Image vs Video -->
             <div class="grid grid-cols-2 rounded-2xl bg-[#111113] p-1 mb-2">
               <button type="button" onclick="setStudioMode('image')" id="tab-image" class="h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition text-neutral-200 hover:text-white border-2 border-transparent">
                 <svg class="w-4 h-4 stroke-current fill-none" stroke-width="1.8" viewBox="0 0 24 24">
@@ -772,7 +772,7 @@
               </div>
             </div>
 
-            <!-- IMAGE MODE CONTROLS (UI Demo — server always executes Video • 720p • 8s) -->
+            <!-- IMAGE MODE CONTROLS (Live Google Flow Ultra Image Generation) -->
             <div id="image-controls" class="hidden space-y-2">
               <div class="relative">
                 <button type="button" onclick="toggleImageRatioMenu(event)" id="image-ratio-btn" class="w-full h-10 px-3.5 rounded-xl bg-[#27272a] hover:bg-[#303034] border border-transparent focus:border-[#60a5fa] flex items-center justify-between text-xs font-medium text-white transition cursor-pointer">
@@ -796,12 +796,27 @@
                 <div id="image-model-menu" class="hidden popover-animate absolute bottom-[46px] left-0 right-0 max-h-60 overflow-y-auto rounded-2xl bg-[#222226] border border-[#35353a] shadow-[0_16px_40px_rgba(0,0,0,0.95)] p-1.5 z-[60] space-y-1"></div>
               </div>
 
-              <div class="px-1 py-0.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[10.5px] text-neutral-400 leading-relaxed">
-                UI preview selector — generation executes on VPS as <span class="text-blue-300 font-medium">Video • 720p • 8s</span>.
+              <!-- Image Resolution: 1k / 2k (matches Google Flow Ultra Image controls) -->
+              <div class="grid grid-cols-2 rounded-2xl bg-[#222225] p-1">
+                <button type="button" onclick="setImageResolution('1k')" id="img-res-1k" class="h-8 rounded-xl text-xs font-medium text-neutral-200 hover:text-white transition">1k</button>
+                <button type="button" onclick="setImageResolution('2k')" id="img-res-2k" class="h-8 rounded-xl text-xs font-medium bg-[#3e3e42] text-white transition">2k</button>
+              </div>
+
+              <!-- Thinking Level: Low / Medium / High -->
+              <div class="space-y-1">
+                <div class="flex items-center justify-between px-1 text-[10.5px] text-neutral-400">
+                  <span>Thinking level</span>
+                  <span id="img-think-hint" class="text-neutral-300">Balanced depth</span>
+                </div>
+                <div class="grid grid-cols-3 rounded-2xl bg-[#222225] p-1">
+                  <button type="button" onclick="setImageThinkingLevel('low')" id="img-think-low" class="h-8 rounded-xl text-xs font-medium text-neutral-200 hover:text-white transition">Low</button>
+                  <button type="button" onclick="setImageThinkingLevel('medium')" id="img-think-medium" class="h-8 rounded-xl text-xs font-medium bg-[#3e3e42] text-white transition">Medium</button>
+                  <button type="button" onclick="setImageThinkingLevel('high')" id="img-think-high" class="h-8 rounded-xl text-xs font-medium text-neutral-200 hover:text-white transition">High</button>
+                </div>
               </div>
             </div>
 
-            <!-- Batch Count Selector (x1, x2, x3, x4 — UI Demo, dispatches 1 VPS job per click) -->
+            <!-- Batch Count Selector (x1..x4 UI selector — dispatches 1 VPS job per click) -->
             <div class="grid grid-cols-4 rounded-2xl bg-[#222225] p-1 mt-2">
               <button type="button" onclick="setBatchCount(1)" id="batch-1" class="h-8 rounded-xl text-xs font-medium bg-[#3e3e42] text-white transition">x1</button>
               <button type="button" onclick="setBatchCount(2)" id="batch-2" class="h-8 rounded-xl text-xs font-medium text-neutral-200 hover:text-white transition">x2</button>
@@ -1090,7 +1105,7 @@
           </svg>
         </button>
 
-        <button type="button" onclick="downloadActiveEditorItem()" title="Download MP4" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-white transition">
+        <button type="button" id="editor-dl-btn" onclick="downloadActiveEditorItem()" title="Download" class="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-white transition">
           <svg class="w-4 h-4 stroke-current fill-none" stroke-width="1.8" viewBox="0 0 24 24">
             <path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>
           </svg>
@@ -1113,7 +1128,7 @@
       <div id="editor-preview-stage" class="relative w-full max-w-[780px] max-h-[55vh] rounded-2xl overflow-hidden bg-black shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/15 flex items-center justify-center"></div>
 
       <!-- Playback Transport Controls Bar -->
-      <div class="flex items-center gap-3.5 mt-4 text-white">
+      <div id="editor-transport-bar" class="flex items-center gap-3.5 mt-4 text-white">
         <button type="button" onclick="toggleEditorMute()" id="editor-mute-btn" title="Mute / Unmute" class="w-7 h-7 rounded-full hover:bg-white/10 flex items-center justify-center text-white/90 transition">
           <svg id="editor-vol-icon" class="w-4 h-4 stroke-current fill-none" stroke-width="1.8" viewBox="0 0 24 24">
             <path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
@@ -1153,7 +1168,7 @@
 
     <!-- Timeline Section -->
     <div class="w-full shrink-0">
-      <div class="relative w-full h-[126px] bg-[#16181a] border-t border-b border-white/10 overflow-x-auto select-none">
+      <div id="editor-timeline-wrap" class="relative w-full h-[126px] bg-[#16181a] border-t border-b border-white/10 overflow-x-auto select-none">
         <div id="editor-timeline-track" onclick="scrubEditorTimeline(event)" class="grid min-w-[900px] h-full relative cursor-pointer" style="grid-template-columns: repeat(9, minmax(100px, 1fr));">
           <div class="border-r border-white/[0.06] px-1.5 pt-1 text-[10px] text-neutral-400 font-mono">00</div>
           <div class="border-r border-white/[0.06] px-1.5 pt-1 text-[10px] text-neutral-400 font-mono">01</div>
@@ -1243,7 +1258,7 @@
 
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
-    const APP_VERSION = '2026.12.21.v4';
+    const APP_VERSION = '2026.12.24.v7';
     const refundingClipIds = new Set();
     let validityTickInterval = null;
     let isHandlingExpiryLogout = false;
@@ -2171,15 +2186,28 @@
       sidebarCollapsed: false,
       sidebarTab: 'all-media',
       popoverOpen: false,
-      mode: 'video',           // UI demo toggle: 'video' | 'image' (server ALWAYS executes Video)
+      mode: 'video',           // Live mode toggle: 'video' | 'image'
       videoSubMode: 'ingredients', // 'frames' | 'ingredients'
       aspectRatio: '16:9',
+      videoRatio: '16:9',
+      imageRatio: '16:9',
       videoResolution: '720p', // UI demo toggle: '720p' | '1080p' | '4K' (server ALWAYS executes 720p)
       videoDuration: '8s',     // UI demo toggle: '4s' | '6s' | '8s' (server ALWAYS executes 8s)
+      imageResolution: '2k',   // Live Google Flow Image toggle: '1k' | '2k'
+      thinkingLevel: 'medium', // Live Google Flow Image toggle: 'low' | 'medium' | 'high'
       batchCount: 1,           // UI demo toggle: 1..4 (server dispatches 1 real job per submit)
       enhanceEnabled: false,
       selectedModelName: '',
       selectedModelCost: 10,
+      selectedVideoModelName: '',
+      selectedVideoModelCost: 10,
+      selectedImageModelName: 'Nano Banana 3',
+      selectedImageModelCost: 0,
+      imageModels: [
+        { name: 'Nano Banana 3', id: 'nano-banana-3', cost: 0, subLabel: 'Latest Flow image model' },
+        { name: 'Nano Banana 2.1', id: 'nano-banana-2.1', cost: 0, subLabel: 'Balanced quality & speed' },
+        { name: 'Nano Banana 2 Lite', id: 'nano-banana-2-lite', cost: 0, subLabel: 'Fast lightweight renders' }
+      ],
       adminModels: [],         // Synced strictly from Firestore `models` + user.assignedModel
       promptAttachments: []    // [{ name, serverDataUrl (640px), thumbUrl (160px) }]
     };
@@ -2678,11 +2706,34 @@
 
         state.adminModels = normalized;
 
-        // Keep current selection if still in Admin list; else auto-select assigned model (or first)
-        const existing = normalized.find(m => m.name === state.selectedModelName);
-        const preferred = existing || normalized.find(m => m.isAssigned) || normalized[0];
-        state.selectedModelName = preferred.name;
-        state.selectedModelCost = preferred.cost;
+        // Build Image models list: always 0 credits (matching Google Flow default)
+        const builtInImgModels = [
+          { name: 'Nano Banana 3', id: 'nano-banana-3', cost: 0, subLabel: 'Latest Flow image model' },
+          { name: 'Nano Banana 2.1', id: 'nano-banana-2.1', cost: 0, subLabel: 'Balanced quality & speed' },
+          { name: 'Nano Banana 2 Lite', id: 'nano-banana-2-lite', cost: 0, subLabel: 'Fast lightweight renders' }
+        ];
+        const imgMerged = builtInImgModels.map(bi => ({ ...bi, cost: 0 }));
+        list.forEach(am => {
+          if (/nano|banana|imagen/i.test(am.name) && !imgMerged.some(x => x.name.toLowerCase() === am.name.toLowerCase())) {
+            imgMerged.push({ name: am.name, id: am.id || '', cost: 0, subLabel: 'Admin Image Model' });
+          }
+        });
+        state.imageModels = imgMerged;
+
+        // Video model selection strictly uses Admin list
+        const vidExisting = normalized.find(m => m.name === state.selectedVideoModelName);
+        const vidPreferred = vidExisting || normalized.find(m => m.isAssigned) || normalized[0];
+        state.selectedVideoModelName = vidPreferred.name;
+        state.selectedVideoModelCost = vidPreferred.cost;
+
+        // Image model selection strictly uses Flow image models
+        const imgExisting = imgMerged.find(m => m.name === state.selectedImageModelName);
+        const imgPreferred = imgExisting || imgMerged[0];
+        state.selectedImageModelName = imgPreferred.name;
+        state.selectedImageModelCost = 0;
+
+        state.selectedModelName = state.mode === 'image' ? state.selectedImageModelName : state.selectedVideoModelName;
+        state.selectedModelCost = state.mode === 'image' ? 0 : state.selectedVideoModelCost;
 
         renderAdminModelMenus();
         updatePromptPill();
@@ -2693,14 +2744,15 @@
     function renderAdminModelMenus() {
       const vLabel = document.getElementById('video-model-label');
       const iLabel = document.getElementById('image-model-label');
-      if (vLabel) vLabel.textContent = state.selectedModelName || 'Select model';
-      if (iLabel) iLabel.textContent = state.selectedModelName || 'Select model';
+      if (vLabel) vLabel.textContent = state.selectedVideoModelName || state.selectedModelName || 'Select model';
+      if (iLabel) iLabel.textContent = state.selectedImageModelName || 'Nano Banana 3';
 
-      const buildMenuHtml = (menuType) => state.adminModels.map((m, idx) => {
-        const isSelected = m.name === state.selectedModelName;
+      const buildMenuHtml = (menuType, items, activeName) => items.map((m, idx) => {
+        const isSelected = m.name === activeName;
+        const creditTxt = menuType === 'image' ? '0 credits (Free)' : `${m.cost} credits`;
         const subLine = m.isAssigned
-          ? `Assigned by Admin • ${m.cost} credits`
-          : `${m.id ? m.id + ' • ' : ''}${m.cost} credits`;
+          ? `Assigned by Admin • ${creditTxt}`
+          : (m.subLabel ? `${m.subLabel} • ${creditTxt}` : `${m.id ? m.id + ' • ' : ''}${creditTxt}`);
         return `
           <button type="button" onclick="selectAdminModel(${idx}, '${menuType}')"
             class="w-full px-3 py-2.5 rounded-xl hover:bg-[#2f2f36] flex items-center justify-between text-left transition ${isSelected ? 'bg-white/[0.06]' : ''}">
@@ -2720,23 +2772,42 @@
 
       const vMenu = document.getElementById('video-model-menu');
       const iMenu = document.getElementById('image-model-menu');
-      if (vMenu) vMenu.innerHTML = buildMenuHtml('video');
-      if (iMenu) iMenu.innerHTML = buildMenuHtml('image');
+      if (vMenu) vMenu.innerHTML = buildMenuHtml('video', state.adminModels, state.selectedVideoModelName || state.selectedModelName);
+      if (iMenu) iMenu.innerHTML = buildMenuHtml('image', state.imageModels, state.selectedImageModelName);
     }
 
     function selectAdminModel(index, menuType) {
+      if (menuType === 'image') {
+        const m = state.imageModels[index];
+        if (!m) return;
+        state.selectedImageModelName = m.name;
+        state.selectedImageModelCost = 0;
+        if (state.mode === 'image') {
+          state.selectedModelName = m.name;
+          state.selectedModelCost = 0;
+        }
+        renderAdminModelMenus();
+        const iMenu = document.getElementById('image-model-menu');
+        if (iMenu) iMenu.classList.add('hidden');
+        updatePromptPill();
+        if (currentSessionUser) syncProfileDetails(currentSessionUser);
+        showToast(`Image model set to ${m.name}`);
+        return;
+      }
       const m = state.adminModels[index];
       if (!m) return;
-      state.selectedModelName = m.name;
-      state.selectedModelCost = m.cost;
+      state.selectedVideoModelName = m.name;
+      state.selectedVideoModelCost = m.cost;
+      if (state.mode !== 'image') {
+        state.selectedModelName = m.name;
+        state.selectedModelCost = m.cost;
+      }
       renderAdminModelMenus();
       const vMenu = document.getElementById('video-model-menu');
-      const iMenu = document.getElementById('image-model-menu');
       if (vMenu) vMenu.classList.add('hidden');
-      if (iMenu) iMenu.classList.add('hidden');
       updatePromptPill();
       if (currentSessionUser) syncProfileDetails(currentSessionUser);
-      showToast(`Model set to ${m.name}`);
+      showToast(`Video model set to ${m.name}`);
     }
 
     /* ================= SETTINGS POPOVER & UI DEMO CONTROLS ================= */
@@ -2777,25 +2848,67 @@
       if (menu) menu.classList.toggle('hidden');
     }
 
+    function setImageResolution(res) {
+      state.imageResolution = res === '1k' ? '1k' : '2k';
+      ['1k', '2k'].forEach(r => {
+        const btn = document.getElementById(`img-res-${r}`);
+        if (btn) {
+          btn.className = r === state.imageResolution
+            ? 'h-8 rounded-xl text-xs font-medium bg-[#3e3e42] text-white transition'
+            : 'h-8 rounded-xl text-xs font-medium text-neutral-200 hover:text-white transition';
+        }
+      });
+      updatePromptPill();
+    }
+
+    function setImageThinkingLevel(lvl) {
+      const safeLvl = ['low', 'medium', 'high'].includes(lvl) ? lvl : 'medium';
+      state.thinkingLevel = safeLvl;
+      const hints = { low: 'Faster response', medium: 'Balanced depth', high: 'Maximum detail' };
+      const hintEl = document.getElementById('img-think-hint');
+      if (hintEl) hintEl.textContent = hints[safeLvl];
+      ['low', 'medium', 'high'].forEach(l => {
+        const btn = document.getElementById(`img-think-${l}`);
+        if (btn) {
+          btn.className = l === safeLvl
+            ? 'h-8 rounded-xl text-xs font-medium bg-[#3e3e42] text-white transition'
+            : 'h-8 rounded-xl text-xs font-medium text-neutral-200 hover:text-white transition';
+        }
+      });
+    }
+
     function setStudioMode(mode) {
-      state.mode = mode;
+      const nextMode = mode === 'image' ? 'image' : 'video';
+      state.mode = nextMode;
       const tabImg = document.getElementById('tab-image');
       const tabVid = document.getElementById('tab-video');
       const imgControls = document.getElementById('image-controls');
       const vidControls = document.getElementById('video-controls');
+      const genBtn = document.getElementById('btn-submit-gen');
 
-      if (mode === 'image') {
+      if (nextMode === 'image') {
         tabImg.className = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition bg-[#eaf4ff] text-[#111113] border-2 border-[#7cc4ff]';
         tabVid.className = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition text-neutral-200 hover:text-white border-2 border-transparent';
         imgControls.classList.remove('hidden');
         vidControls.classList.add('hidden');
+        state.selectedModelName = state.selectedImageModelName || 'Nano Banana 3';
+        state.selectedModelCost = 0;
+        if (genBtn) genBtn.title = 'Generate image';
+        setAspectRatio(state.imageRatio || '16:9');
       } else {
         tabVid.className = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition bg-[#eaf4ff] text-[#111113] border-2 border-[#7cc4ff]';
         tabImg.className = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition text-neutral-200 hover:text-white border-2 border-transparent';
         vidControls.classList.remove('hidden');
         imgControls.classList.add('hidden');
+        state.selectedModelName = state.selectedVideoModelName || (currentSessionUser && currentSessionUser.assignedModel) || 'Veo 3.1 Fast';
+        state.selectedModelCost = Number(state.selectedVideoModelCost || 10);
+        if (genBtn) genBtn.title = 'Generate video';
+        const vr = (state.videoRatio === '9:16') ? '9:16' : '16:9';
+        setAspectRatio(vr);
       }
+      renderAdminModelMenus();
       updatePromptPill();
+      if (currentSessionUser) syncProfileDetails(currentSessionUser);
     }
 
     function setVideoSubMode(sub) {
@@ -2877,6 +2990,8 @@
 
     function setAspectRatio(ratio) {
       state.aspectRatio = ratio;
+      if (state.mode === 'image') state.imageRatio = ratio;
+      else if (ratio === '16:9' || ratio === '9:16') state.videoRatio = ratio;
       const r169 = document.getElementById('ratio-16-9');
       const r916 = document.getElementById('ratio-9-16');
       const activeCls = 'h-11 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium bg-[#3e3e42] text-white transition';
@@ -2917,16 +3032,20 @@
 
       if (pillText) {
         pillText.textContent = state.mode === 'image'
-          ? `Image • ${state.selectedModelName || 'Demo'}`
+          ? `${state.selectedImageModelName || 'Nano Banana 3'} • ${state.imageResolution || '2k'}`
           : `Video • ${state.videoResolution} • ${state.videoDuration}`;
       }
       if (pillRatio) pillRatio.textContent = state.aspectRatio;
       if (pillBatch) pillBatch.textContent = `x${state.batchCount}`;
       if (creditsLabel) {
-        const cost = Number(state.selectedModelCost || 10);
-        creditsLabel.textContent = state.batchCount > 1
-          ? `${cost} credits (1 job)`
-          : `${cost} credits`;
+        if (state.mode === 'image') {
+          creditsLabel.textContent = '0 credits';
+        } else {
+          const cost = Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
+          creditsLabel.textContent = state.batchCount > 1
+            ? `${cost} credits (1 job)`
+            : `${cost} credits`;
+        }
       }
     }
 
@@ -3266,6 +3385,27 @@
       renderHomeProjects();
     }
 
+    function isImageClip(c) {
+      if (!c) return false;
+      if (c.mediaType === 'image') return true;
+      if (c.imageUrl && !c.videoUrl) return true;
+      const u = String(c.videoUrl || '').split('?')[0].toLowerCase();
+      return /\.(png|jpe?g|webp|gif)$/i.test(u);
+    }
+
+    function getClipMediaUrl(c) {
+      return (c && (c.imageUrl || c.videoUrl)) || '';
+    }
+
+    function getAspectClass(ratio) {
+      const r = String(ratio || '16:9').trim();
+      if (r === '9:16' || r === '1:4' || r === '1:8') return 'aspect-[9/16] max-w-[260px] mx-auto';
+      if (r === '1:1') return 'aspect-square max-w-[320px] mx-auto';
+      if (r === '3:4' || r === '2:3' || r === '4:5') return 'aspect-[3/4] max-w-[280px] mx-auto';
+      if (r === '4:3' || r === '5:4' || r === '3:2') return 'aspect-[4/3]';
+      return 'aspect-[16/10]';
+    }
+
     function renderHomeProjects() {
       const grid = document.getElementById('projects-grid');
       const badge = document.getElementById('projects-total-badge');
@@ -3291,13 +3431,16 @@
 
       grid.innerHTML = sorted.map(proj => {
         const clips = proj.clips || [];
-        const readyClip = clips.find(c => c.status === 'completed' && c.videoUrl);
+        const readyClip = clips.find(c => c.status === 'completed' && getClipMediaUrl(c));
+        const readyUrl = readyClip ? getClipMediaUrl(readyClip) : '';
         const latestClip = clips[0];
-        const countText = clips.length === 1 ? '1 clip' : `${clips.length} clips`;
+        const countText = clips.length === 1 ? '1 item' : `${clips.length} items`;
         const dateStr = proj.updatedAtMs ? new Date(proj.updatedAtMs).toLocaleDateString() : 'Today';
 
         const previewHtml = readyClip
-          ? `<video src="${readyClip.videoUrl}" preload="none" muted loop playsinline onmouseover="this.play().catch(()=>{})" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`
+          ? (isImageClip(readyClip)
+              ? `<img src="${readyUrl}" loading="lazy" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300" alt="Generated image" />`
+              : `<video src="${readyUrl}" preload="none" muted loop playsinline onmouseover="this.play().catch(()=>{})" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`)
           : (latestClip && latestClip.refImage
               ? `<img src="${latestClip.refImage}" class="w-full h-full object-cover opacity-60" alt="Frame" />`
               : `<div class="w-full h-full bg-gradient-to-br from-[#121926] via-[#131418] to-[#0a0a0c] flex items-center justify-center">
@@ -3339,7 +3482,7 @@
       const query = (document.getElementById('media-search-input')?.value || '').trim().toLowerCase();
 
       if (state.sidebarTab === 'characters') clips = clips.filter(c => Boolean(c.refImage));
-      else if (state.sidebarTab === 'scenes') clips = clips.filter(c => c.status === 'completed' && c.videoUrl);
+      else if (state.sidebarTab === 'scenes') clips = clips.filter(c => c.status === 'completed' && Boolean(getClipMediaUrl(c)));
       if (query) clips = clips.filter(c => (c.prompt || '').toLowerCase().includes(query));
 
       if (clips.length === 0) {
@@ -3353,20 +3496,38 @@
       grid.classList.remove('hidden');
 
       grid.innerHTML = clips.map(c => {
-        const isVertical = c.ratio === '9:16';
-        const aspectCls = isVertical ? 'aspect-[9/16] max-w-[260px] mx-auto' : 'aspect-[16/10]';
-        const uiRes = c.resolution || '720p';
+        const isImg = isImageClip(c) || c.mode === 'image';
+        const mediaUrl = getClipMediaUrl(c);
+        const aspectCls = getAspectClass(c.ratio);
+        const uiRes = c.resolution || (isImg ? 'Image' : '720p');
         const uiDur = c.duration || '8s';
-        const modelText = escHtml(c.model || state.selectedModelName || 'Veo 3.1');
+        const modelText = escHtml(c.model || state.selectedModelName || (isImg ? 'Flow Image' : 'Veo 3.1'));
 
-        // 1. COMPLETED CARD (Screenshot_16 exact aesthetic + real MP4 + Download menu)
-        if (c.status === 'completed' && c.videoUrl) {
+        // 1. COMPLETED CARD (Image OR Video)
+        if (c.status === 'completed' && mediaUrl) {
           const heartCls = c.liked ? 'fill-rose-500 stroke-rose-500' : 'fill-none stroke-current';
+          const mediaHtml = isImg
+            ? `<img src="${mediaUrl}" loading="lazy" alt="${escHtml(c.prompt)}" class="w-full h-full object-cover" />`
+            : `<video src="${mediaUrl}" muted loop autoplay playsinline preload="metadata" class="w-full h-full object-cover"></video>`;
+          const dlMenuHtml = isImg
+            ? `<button type="button" onclick="downloadClipMedia('${mediaUrl}', '${c.id}', 'png', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Download Image</span><span class="text-[10px] text-blue-300 font-semibold">PNG</span></button>
+               <button type="button" onclick="downloadClipMedia('${mediaUrl}', '${c.id}', 'jpg', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Compressed</span><span class="text-[10px] text-blue-300 font-semibold">JPG</span></button>`
+            : `<button type="button" onclick="downloadClipMp4('${mediaUrl}', '${c.id}', '720p')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>720p HD</span><span class="text-[10px] text-blue-300 font-semibold">MP4</span></button>
+               <button type="button" onclick="downloadClipMp4('${mediaUrl}', '${c.id}', '1080p')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>1080p FHD</span><span class="text-[10px] text-blue-300 font-semibold">MP4</span></button>
+               <button type="button" onclick="downloadClipMp4('${mediaUrl}', '${c.id}', '4K')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>4K Ultra</span><span class="text-[10px] text-blue-300 font-semibold">4K</span></button>`;
+          const topBadge = isImg ? `${escHtml(c.ratio)} • ${escHtml(c.imageResolution || uiRes || '2k')} IMG` : `${escHtml(c.ratio)} • ${escHtml(uiRes)} • ${escHtml(uiDur)}`;
+          const bottomIcon = isImg
+            ? `<div class="w-6 h-6 rounded-full bg-white text-black flex items-center justify-center shrink-0 shadow">
+                 <svg class="w-3 h-3 stroke-current fill-none" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+               </div>`
+            : `<div class="w-6 h-6 rounded-full bg-white text-black flex items-center justify-center shrink-0 shadow">
+                 <svg class="w-3 h-3 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+               </div>`;
           return `
             <div data-prompt="${escHtml((c.prompt || '').toLowerCase())}" onclick="openVideoEditor('${c.id}')"
               class="group rounded-[22px] bg-[#121318] border border-white/15 hover:border-white/35 ${aspectCls} w-full flex flex-col justify-between relative cursor-pointer transition-all shadow-lg">
               <div class="absolute inset-0 rounded-[21px] overflow-hidden pointer-events-none">
-                <video src="${c.videoUrl}" muted loop autoplay playsinline preload="metadata" class="w-full h-full object-cover"></video>
+                ${mediaHtml}
                 <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/30"></div>
               </div>
 
@@ -3380,15 +3541,13 @@
                   </button>
 
                   <div class="relative dl-dropdown-wrap">
-                    <button type="button" onclick="toggleDlResMenu('${c.id}')" title="Download MP4" class="w-7 h-7 rounded-xl hover:bg-white/10 flex items-center justify-center text-white transition">
+                    <button type="button" onclick="toggleDlResMenu('${c.id}')" title="${isImg ? 'Download Image' : 'Download MP4'}" class="w-7 h-7 rounded-xl hover:bg-white/10 flex items-center justify-center text-white transition">
                       <svg class="w-3.5 h-3.5 stroke-current fill-none" stroke-width="1.9" viewBox="0 0 24 24">
                         <path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>
                       </svg>
                     </button>
                     <div id="dl-menu-${c.id}" class="dl-res-menu hidden absolute left-0 top-9 w-44 bg-[#18191e] border border-white/15 rounded-2xl p-1.5 shadow-2xl z-40 space-y-1">
-                      <button type="button" onclick="downloadClipMp4('${c.videoUrl}', '${c.id}', '720p')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>720p HD</span><span class="text-[10px] text-blue-300 font-semibold">MP4</span></button>
-                      <button type="button" onclick="downloadClipMp4('${c.videoUrl}', '${c.id}', '1080p')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>1080p FHD</span><span class="text-[10px] text-blue-300 font-semibold">MP4</span></button>
-                      <button type="button" onclick="downloadClipMp4('${c.videoUrl}', '${c.id}', '4K')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>4K Ultra</span><span class="text-[10px] text-blue-300 font-semibold">4K</span></button>
+                      ${dlMenuHtml}
                     </div>
                   </div>
 
@@ -3398,22 +3557,20 @@
                     </svg>
                   </button>
 
-                  <button type="button" onclick="openVideoEditor('${c.id}')" title="Open Editor" class="w-7 h-7 rounded-xl hover:bg-white/10 flex items-center justify-center text-white transition">
+                  <button type="button" onclick="openVideoEditor('${c.id}')" title="${isImg ? 'Preview Image' : 'Open Editor'}" class="w-7 h-7 rounded-xl hover:bg-white/10 flex items-center justify-center text-white transition">
                     <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
                       <circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>
                     </svg>
                   </button>
                 </div>
 
-                <span class="px-2 py-0.5 rounded-full bg-black/65 backdrop-blur border border-white/10 text-[10px] font-medium text-neutral-200 shrink-0">${escHtml(c.ratio)} • ${escHtml(uiRes)} • ${escHtml(uiDur)}</span>
+                <span class="px-2 py-0.5 rounded-full bg-black/65 backdrop-blur border border-white/10 text-[10px] font-medium text-neutral-200 shrink-0">${topBadge}</span>
               </div>
 
-              <!-- Bottom Play + Prompt + Model -->
+              <!-- Bottom Icon + Prompt + Model -->
               <div class="relative z-10 px-3.5 pb-3 pt-2 flex flex-col gap-2">
                 <div class="flex items-center gap-2.5 min-w-0">
-                  <div class="w-6 h-6 rounded-full bg-white text-black flex items-center justify-center shrink-0 shadow">
-                    <svg class="w-3 h-3 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                  </div>
+                  ${bottomIcon}
                   <div class="min-w-0">
                     <div class="text-[12.5px] font-normal text-white truncate drop-shadow">${escHtml(c.prompt)}</div>
                     <div class="text-[10px] text-neutral-300/80 truncate">${modelText}</div>
@@ -3462,11 +3619,13 @@
             <div class="flex items-end justify-between gap-2 relative z-10">
               <div class="flex items-center gap-2 min-w-0">
                 <div class="w-7 h-7 rounded-full bg-[#b4b4b8] flex items-center justify-center text-[#2c2c2f] shrink-0">
-                  <svg class="w-3.5 h-3.5 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                  ${isImg
+                    ? '<svg class="w-3.5 h-3.5 stroke-current fill-none" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>'
+                    : '<svg class="w-3.5 h-3.5 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'}
                 </div>
                 <div class="min-w-0">
                   <div class="text-[11px] text-neutral-200 truncate">${escHtml(c.prompt)}</div>
-                  <div class="text-[10px] text-neutral-400 truncate">${modelText} • ${escHtml(c.ratio)} • ${escHtml(uiRes)}</div>
+                  <div class="text-[10px] text-neutral-400 truncate">${modelText} • ${escHtml(c.ratio)} • ${isImg ? 'Image' : escHtml(uiRes)}</div>
                 </div>
               </div>
             </div>
@@ -3495,6 +3654,36 @@
         const parentCard = menu.closest('[data-prompt]');
         if (parentCard) parentCard.style.zIndex = opening ? '40' : '';
       }
+    }
+
+    function downloadClipMedia(url, clipId, extOrRes, mediaType = 'video') {
+      document.querySelectorAll('.dl-res-menu').forEach(m => m.classList.add('hidden'));
+      if (!url) return;
+      if (mediaType !== 'image') {
+        downloadClipMp4(url, clipId, extOrRes || '720p');
+        return;
+      }
+      const cleanExt = String(extOrRes || 'png').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
+      const fileName = `GoogleFlow_${clipId}.${cleanExt}`;
+      showToast(`Starting ${cleanExt.toUpperCase()} image download...`);
+
+      if (url.startsWith('blob:') || url.startsWith('data:')) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+
+      const sep = url.includes('?') ? '&' : '?';
+      const dlUrl = `${url}${sep}download=1&name=${encodeURIComponent(fileName)}`;
+      const dlFrame = document.createElement('iframe');
+      dlFrame.style.display = 'none';
+      dlFrame.src = dlUrl;
+      document.body.appendChild(dlFrame);
+      setTimeout(() => { try { dlFrame.remove(); } catch (e) {} }, 30000);
     }
 
     function downloadClipMp4(url, clipId, resLabel) {
@@ -3548,6 +3737,7 @@
       const inp = document.getElementById('prompt-input');
       inp.value = clip.prompt || '';
       autoResizePrompt(inp);
+      setStudioMode(isImageClip(clip) || clip.mode === 'image' ? 'image' : 'video');
       if (clip.ratio) setAspectRatio(clip.ratio);
       inp.focus();
       showToast('Prompt loaded into composer');
@@ -3648,7 +3838,7 @@
           state.promptAttachments = [{ name: file.name, serverDataUrl, thumbUrl }];
           setVideoSubMode('frames');
           renderPromptAttachments();
-          showToast(`Frame attached (${canvas.width}×${canvas.height}) — Ready for Image-to-Video`);
+          showToast(state.mode === 'image' ? `Reference attached (${canvas.width}×${canvas.height}) — Ready for Image generation` : `Frame attached (${canvas.width}×${canvas.height}) — Ready for Image-to-Video`);
         };
         img.src = ev.target.result;
       };
@@ -3683,7 +3873,7 @@
       renderPromptAttachments();
     }
 
-    /* ================= GENERATION & VPS WORKER (UI Demo -> Server ALWAYS Video • 720p • 8s) ================= */
+    /* ================= GENERATION & VPS WORKER (Live Image + Video Modes) ================= */
     async function handleGenerate() {
       if (!currentSessionUser || !activeProjectId) return;
       if (isGeneratingSubmit) {
@@ -3699,15 +3889,20 @@
       }
 
       if (state.enhanceEnabled) {
-        const suffixes = ['cinematic camera motion', 'natural volumetric lighting', 'photorealistic detail'];
-        const missing = suffixes.filter(s => !prompt.toLowerCase().includes(s.split(' ')[0]));
+        const suffixes = state.mode === 'image'
+          ? ['photorealistic detail', 'natural volumetric lighting', 'ultra sharp focus']
+          : ['cinematic camera motion', 'natural volumetric lighting', 'photorealistic detail'];
+        const missing = suffixes.filter(sf => !prompt.toLowerCase().includes(sf.split(' ')[0]));
         if (missing.length > 0) prompt = `${prompt}, ${missing.slice(0, 2).join(', ')}`;
       }
 
       closeFlowSettings();
 
-      const modelName = state.selectedModelName || currentSessionUser.assignedModel || 'Veo 3.1 Fast';
-      const cost = Number(state.selectedModelCost || 10);
+      const isImgModeEarly = state.mode === 'image';
+      const modelName = isImgModeEarly
+        ? (state.selectedImageModelName || 'Nano Banana 3')
+        : (state.selectedVideoModelName || state.selectedModelName || currentSessionUser.assignedModel || 'Veo 3.1 Fast');
+      const cost = isImgModeEarly ? 0 : Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
       const genBtn = document.getElementById('btn-submit-gen');
       isGeneratingSubmit = true;
       if (genBtn) genBtn.disabled = true;
@@ -3754,7 +3949,7 @@
         return;
       }
       const currentCredits = Number(freshUser.credits ?? 0);
-      if (currentCredits < cost) {
+      if (cost > 0 && currentCredits < cost) {
         isGeneratingSubmit = false;
         if (genBtn) genBtn.disabled = false;
         showToast(`Insufficient credits! (${currentCredits.toLocaleString()} Cr available, need ${cost} Cr)`);
@@ -3771,46 +3966,56 @@
       const fullFramePayload = att ? att.serverDataUrl : '';
       const thumbPreview = att ? att.thumbUrl : '';
 
-      // UI displays customer's chosen demo options, while server ALWAYS gets Video • 720p • 8s
+      const isImgMode = state.mode === 'image';
+      const resolvedRatio = isImgMode
+        ? (state.aspectRatio || '16:9')
+        : (state.aspectRatio === '9:16' ? '9:16' : '16:9');
       const clipId = 'clip_' + Date.now();
       const newClip = {
         id: clipId,
         prompt,
         refImage: thumbPreview,
-        ratio: state.aspectRatio === '9:16' ? '9:16' : '16:9',
+        ratio: resolvedRatio,
         displayRatio: state.aspectRatio,
         model: modelName,
-        mode: state.mode,                    // UI Demo
-        resolution: state.videoResolution,   // UI Demo ('720p' | '1080p' | '4K')
-        duration: state.videoDuration,       // UI Demo ('4s' | '6s' | '8s')
-        batchCount: state.batchCount,        // UI Demo (1..4)
-        serverMode: 'video',                 // Server Enforced
-        serverResolution: '720p',            // Server Enforced
-        serverDuration: '8s',                // Server Enforced
+        mode: isImgMode ? 'image' : 'video',
+        mediaType: isImgMode ? 'image' : 'video',
+        resolution: isImgMode ? (state.imageResolution || '2k') : state.videoResolution,
+        imageResolution: isImgMode ? (state.imageResolution || '2k') : '',
+        thinkingLevel: isImgMode ? (state.thinkingLevel || 'medium') : '',
+        duration: isImgMode ? '' : state.videoDuration,
+        batchCount: state.batchCount,
+        serverMode: isImgMode ? 'image' : 'video',
+        serverResolution: isImgMode ? (state.imageResolution || '2k') : '720p',
+        serverDuration: isImgMode ? '' : '8s',
         cost,
         refunded: false,
         liked: false,
         serverSlot: assignedSlotNumber,
         status: 'processing',
         progress: 15,
-        videoUrl: ''
+        videoUrl: '',
+        imageUrl: ''
       };
 
       const freshClips = Array.isArray(freshProjSnap.data().clips) ? freshProjSnap.data().clips : [];
       const updatedClips = [newClip, ...freshClips];
 
       try {
-        // Deduct credits first via server atomic modifier (`credits-`), then save clip list;
-        // if clip write fails, refund immediately so balance never drifts.
+        // Image mode uses 0 credits (Google Flow default) — only deduct/rollback when cost > 0 (Video mode).
         const userRef = db.collection('users').doc(currentSessionUser.id);
-        await withTimeout(userRef.update({ credits: firebase.firestore.FieldValue.increment(-cost) }), 10000, 'ক্রেডিট কাটা');
+        if (cost > 0) {
+          await withTimeout(userRef.update({ credits: firebase.firestore.FieldValue.increment(-cost) }), 10000, 'ক্রেডিট কাটা');
+        }
         try {
           await withTimeout(db.collection('flow_projects').doc(activeProjectId).update({
             clips: updatedClips,
             updatedAtMs: Date.now()
           }), 10000, 'জেনারেশন সাবমিট');
         } catch (projErr) {
-          await userRef.update({ credits: firebase.firestore.FieldValue.increment(cost) }).catch(() => {});
+          if (cost > 0) {
+            await userRef.update({ credits: firebase.firestore.FieldValue.increment(cost) }).catch(() => {});
+          }
           throw projErr;
         }
       } catch (batchErr) {
@@ -3835,9 +4040,9 @@
         hasRefImage: Boolean(fullFramePayload),
         model: modelName,
         ratio: newClip.ratio,
-        mode: 'video',
-        resolution: '720p',
-        duration: '8s',
+        mode: isImgMode ? 'image' : 'video',
+        resolution: isImgMode ? `IMG ${state.imageResolution || '2k'}` : '720p',
+        duration: isImgMode ? '' : '8s',
         requestedMode: state.mode,
         requestedResolution: state.videoResolution,
         requestedDuration: state.videoDuration,
@@ -3849,9 +4054,13 @@
         createdAt: Date.now()
       }).catch(() => {});
 
-      showToast(fullFramePayload
-        ? `Uploading frame & prompt to Server ${assignedSlotNumber}...`
-        : `Generating on Server ${assignedSlotNumber} (Video • 720p • 8s)...`);
+      showToast(isImgMode
+        ? (fullFramePayload
+            ? `Uploading reference & generating image on Server ${assignedSlotNumber}...`
+            : `Generating image on Server ${assignedSlotNumber} (${resolvedRatio})...`)
+        : (fullFramePayload
+            ? `Uploading frame & prompt to Server ${assignedSlotNumber}...`
+            : `Generating on Server ${assignedSlotNumber} (Video • 720p • 8s)...`));
 
       inFlightDispatches.add(clipId);
       const workerBase = normalizeWorkerUrl(assignedStreamUrl);
@@ -3861,7 +4070,7 @@
     async function dispatchToVpsWorker(workerBase, projId, clip, fullFramePayload = '') {
       inFlightDispatches.add(clip.id);
       try {
-        // STRICT SERVER CONTRACT: Always Video • 720p • 8s regardless of UI demo selections
+        const isImgJob = clip.mode === 'image' || clip.mediaType === 'image';
         const res = await fetchWithTimeout(`${workerBase}/api/v1/jobs`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -3875,9 +4084,12 @@
             refImage: fullFramePayload || '',
             aspectRatio: clip.ratio || '16:9',
             model: clip.model || 'Veo 3.1 Fast',
-            mode: 'video',
-            resolution: '720p',
-            duration: '8s'
+            mode: isImgJob ? 'image' : 'video',
+            mediaType: isImgJob ? 'image' : 'video',
+            resolution: isImgJob ? (clip.imageResolution || state.imageResolution || '2k') : '720p',
+            imageResolution: isImgJob ? (clip.imageResolution || state.imageResolution || '2k') : '',
+            thinkingLevel: isImgJob ? (clip.thinkingLevel || state.thinkingLevel || 'medium') : '',
+            duration: isImgJob ? '' : '8s'
           })
         }, fullFramePayload ? 25000 : 15000);
         const data = await res.json();
@@ -3928,9 +4140,11 @@
           const st = await sr.json();
           consecutivePollErrors = 0;
 
-          if (st.status === 'completed' && st.videoUrl) {
+          const returnedUrl = st.imageUrl || st.mediaUrl || st.videoUrl || '';
+          const isImgResult = st.mediaType === 'image' || st.mode === 'image' || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(String(returnedUrl));
+          if (st.status === 'completed' && returnedUrl) {
             stopPoll();
-            await finalizeProjectClip(projId, clipId, st.videoUrl);
+            await finalizeProjectClip(projId, clipId, returnedUrl, isImgResult ? 'image' : 'video');
             return;
           } else if (st.status === 'failed') {
             stopPoll();
@@ -3989,19 +4203,24 @@
       }
     }
 
-    async function finalizeProjectClip(projId, clipId, videoUrl) {
+    async function finalizeProjectClip(projId, clipId, mediaUrl, mediaType = 'video') {
       try {
         const projDoc = await withTimeout(db.collection('flow_projects').doc(projId).get(), 10000, 'প্রজেক্ট লোড');
         if (!projDoc.exists) return;
-        const clips = (projDoc.data().clips || []).map(c =>
-          c.id === clipId ? { ...c, status: 'completed', progress: 100, videoUrl } : c
-        );
-        await withTimeout(db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() }), 12000, 'ভিডিও সেভ');
+        const existingClip = (projDoc.data().clips || []).find(c => c.id === clipId);
+        const finalIsImg = mediaType === 'image' || (existingClip && existingClip.mode === 'image');
+        const clips = (projDoc.data().clips || []).map(c => {
+          if (c.id !== clipId) return c;
+          return finalIsImg
+            ? { ...c, status: 'completed', progress: 100, mediaType: 'image', imageUrl: mediaUrl, videoUrl: '' }
+            : { ...c, status: 'completed', progress: 100, mediaType: 'video', videoUrl: mediaUrl };
+        });
+        await withTimeout(db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() }), 12000, finalIsImg ? 'ইমেজ সেভ' : 'ভিডিও সেভ');
         db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
-        showToast('Video ready! Click card to preview or download.');
+        showToast(finalIsImg ? 'Image ready! Click card to preview or download.' : 'Video ready! Click card to preview or download.');
       } catch (err) {
         console.error('finalizeProjectClip error:', err);
-        showToast('Video completed, reload to refresh list');
+        showToast('Media completed, reload to refresh list');
       }
     }
 
@@ -4087,21 +4306,42 @@
     function openVideoEditor(clipId) {
       const proj = customerProjects.find(p => p.id === activeProjectId);
       const clip = proj && (proj.clips || []).find(c => c.id === clipId);
-      if (!clip || !clip.videoUrl) return;
+      const mediaUrl = getClipMediaUrl(clip);
+      if (!clip || !mediaUrl) return;
 
+      const isImg = isImageClip(clip);
       activeEditorClipId = clipId;
-      document.getElementById('editor-prompt-title').textContent = clip.prompt || 'Video Clip';
+      document.getElementById('editor-prompt-title').textContent = clip.prompt || (isImg ? 'Generated Image' : 'Video Clip');
       document.getElementById('editor-top-thumb-1').innerHTML = clip.refImage
         ? `<img src="${clip.refImage}" class="w-full h-full object-cover" alt="Ref" />`
-        : `<video src="${clip.videoUrl}" muted class="w-full h-full object-cover"></video>`;
-      document.getElementById('editor-top-thumb-2').textContent = clip.resolution || '720p';
+        : (isImg
+            ? `<img src="${mediaUrl}" class="w-full h-full object-cover" alt="Preview" />`
+            : `<video src="${mediaUrl}" muted class="w-full h-full object-cover"></video>`);
+      document.getElementById('editor-top-thumb-2').textContent = isImg ? 'IMG' : (clip.resolution || '720p');
+      const dlBtn = document.getElementById('editor-dl-btn');
+      if (dlBtn) dlBtn.title = isImg ? 'Download Image' : 'Download MP4';
+      const editInp = document.getElementById('editor-edit-input');
+      if (editInp) editInp.placeholder = isImg ? 'Describe how to edit or remix this image...' : 'Describe how to edit or remix this video...';
       syncEditorFavIcon(clip.liked);
 
+      const transportBar = document.getElementById('editor-transport-bar');
+      const timelineWrap = document.getElementById('editor-timeline-wrap');
       const stage = document.getElementById('editor-preview-stage');
+
+      if (isImg) {
+        if (transportBar) transportBar.classList.add('hidden');
+        if (timelineWrap) timelineWrap.classList.add('hidden');
+        stage.innerHTML = `<img id="editor-image-el" src="${mediaUrl}" alt="${escHtml(clip.prompt)}" class="max-h-[70vh] max-w-full w-auto h-auto object-contain bg-black rounded-xl" />`;
+        document.getElementById('video-editor-modal').classList.remove('hidden');
+        return;
+      }
+
+      if (transportBar) transportBar.classList.remove('hidden');
+      if (timelineWrap) timelineWrap.classList.remove('hidden');
       const vClass = clip.ratio === '9:16'
         ? 'h-[52vh] w-auto max-w-full rounded-xl'
         : 'w-full max-h-[54vh] aspect-video';
-      stage.innerHTML = `<video id="editor-video-el" src="${clip.videoUrl}" ${editorLoopEnabled ? 'loop' : ''} playsinline autoplay class="${vClass} object-contain bg-black"></video>`;
+      stage.innerHTML = `<video id="editor-video-el" src="${mediaUrl}" ${editorLoopEnabled ? 'loop' : ''} playsinline autoplay class="${vClass} object-contain bg-black"></video>`;
 
       const vid = document.getElementById('editor-video-el');
       const playhead = document.getElementById('editor-playhead');
@@ -4130,7 +4370,7 @@
         `<div class="h-full overflow-hidden border-r border-white/10 last:border-r-0">
            ${clip.refImage
              ? `<img src="${clip.refImage}" class="w-full h-full object-cover opacity-85" />`
-             : `<video src="${clip.videoUrl}" muted class="w-full h-full object-cover opacity-85"></video>`}
+             : `<video src="${mediaUrl}" muted class="w-full h-full object-cover opacity-85"></video>`}
          </div>`
       ).join('');
 
@@ -4180,8 +4420,13 @@
 
     function downloadActiveEditorItem() {
       const clip = getActiveEditorClip();
-      if (!clip || !clip.videoUrl) return;
-      downloadClipMp4(clip.videoUrl, clip.id, clip.resolution || '720p');
+      const mediaUrl = getClipMediaUrl(clip);
+      if (!clip || !mediaUrl) return;
+      if (isImageClip(clip)) {
+        downloadClipMedia(mediaUrl, clip.id, 'png', 'image');
+      } else {
+        downloadClipMp4(mediaUrl, clip.id, clip.resolution || '720p');
+      }
     }
 
     async function deleteActiveEditorItem() {
@@ -4265,11 +4510,13 @@
       const editInstruction = (editInp.value || '').trim();
       const clip = getActiveEditorClip();
       if (!editInstruction || !clip) {
-        showToast('Describe how to edit this video');
+        showToast('Describe how to edit this item');
         return;
       }
+      const editIsImg = isImageClip(clip);
       editInp.value = '';
       closeVideoEditor();
+      setStudioMode(editIsImg ? 'image' : 'video');
       const inp = document.getElementById('prompt-input');
       inp.value = `${clip.prompt}, edit: ${editInstruction}`;
       autoResizePrompt(inp);
