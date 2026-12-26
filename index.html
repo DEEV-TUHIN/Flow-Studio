@@ -871,8 +871,8 @@
                   </span>
                 </button>
 
-                <!-- Circular Submit Arrow Button -->
-                <button type="button" id="btn-submit-gen" onclick="handleGenerate()" title="Generate video" class="w-9 h-9 rounded-full bg-white hover:bg-neutral-200 text-black flex items-center justify-center shrink-0 transition shadow">
+                <!-- Circular Submit Arrow / Square Stop Button (Holds while job is running) -->
+                <button type="button" id="btn-submit-gen" onclick="handleSubmitOrStop()" title="Generate video" data-mode="generate" class="w-9 h-9 rounded-full bg-white hover:bg-neutral-200 text-black flex items-center justify-center shrink-0 transition-all shadow cursor-pointer">
                   <svg class="w-4 h-4 stroke-current fill-none" stroke-width="2" viewBox="0 0 24 24">
                     <path d="M5 12h14M13 6l6 6-6 6"/>
                   </svg>
@@ -1258,7 +1258,7 @@
 
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
-    const APP_VERSION = '2026.12.26.v10';
+    const APP_VERSION = '2026.12.26.v11';
     const refundingClipIds = new Set();
     let validityTickInterval = null;
     let isHandlingExpiryLogout = false;
@@ -1957,6 +1957,7 @@
               body: JSON.stringify(body)
             });
             if (updated) dispatchRecordEvent(col, 'update', updated);
+            return updated ? recordToSnap(col, updated) : null;
           },
           async delete() {
             const existing = await findRecordByDocKey(col, key);
@@ -2238,8 +2239,12 @@
     const liveProxySlots = { 1: null, 2: null, 3: null };
     const activePollTimers = new Map();
     const inFlightDispatches = new Set();
+    const inFlightAbortControllers = new Map();
+    const cancelledJobIds = new Set();
     const lastProgressSyncMap = new Map();
     let isGeneratingSubmit = false;
+    let isStoppingGeneration = false;
+    let isRetryingPendingRefunds = false;
     let workspaceRenderRaf = null;
 
     let customerProjects = [];
@@ -2352,6 +2357,7 @@
         ws.classList.remove('hidden');
         document.body.style.overflowY = 'hidden';
         updatePromptPill();
+        updateGenerateButtonState();
       }
       renderIcons();
     }
@@ -2909,6 +2915,7 @@
       renderAdminModelMenus();
       if (state.promptAttachments.length > 0) renderPromptAttachments();
       updatePromptPill();
+      updateGenerateButtonState();
       if (currentSessionUser) syncProfileDetails(currentSessionUser);
     }
 
@@ -3308,6 +3315,7 @@
               if (c.status !== 'processing') continue;
               const isNativeBatch = Boolean(c.nativeBatch && c.batchId);
               const groupKey = isNativeBatch ? c.batchId : c.id;
+              if (cancelledJobIds.has(groupKey) || cancelledJobIds.has(c.id)) continue;
               if (activePollTimers.has(groupKey) || inFlightDispatches.has(groupKey) || inFlightDispatches.has(c.id)) continue;
               if (!batchGroups.has(groupKey)) batchGroups.set(groupKey, []);
               batchGroups.get(groupKey).push(c);
@@ -3325,6 +3333,9 @@
             }
           }
 
+          // Auto-heal any failed/cancelled paid clips whose refund was interrupted mid-flight
+          retryAllPendingRefunds();
+
           if (workspaceRenderRaf) cancelAnimationFrame(workspaceRenderRaf);
           workspaceRenderRaf = requestAnimationFrame(() => {
             workspaceRenderRaf = null;
@@ -3333,6 +3344,7 @@
             } else {
               renderHomeProjects();
             }
+            updateGenerateButtonState();
           });
         }, err => console.warn('flow_projects error:', err));
     }
@@ -3369,6 +3381,7 @@
 
       switchView('workspace');
       renderSavedWorkspaceItems();
+      updateGenerateButtonState();
     }
 
     async function renameCurrentProject(newName) {
@@ -3383,6 +3396,11 @@
 
     async function deleteProjectById(e, projId) {
       if (e) e.stopPropagation();
+      const projCheck = customerProjects.find(p => p.id === projId);
+      if (projCheck && (projCheck.clips || []).some(c => c.status === 'processing')) {
+        showToast('প্রজেক্টে একটি জেনারেশন চলছে — আগে চারকোনা Stop (■) বাটনে ক্লিক করে বন্ধ করুন (ক্রেডিট অটো-রিফান্ড হবে)।');
+        return;
+      }
       if (!confirm('এই প্রজেক্টটি স্থায়ীভাবে ডিলিট করতে চান?')) return;
       const proj = customerProjects.find(p => p.id === projId);
       await db.collection('flow_projects').doc(projId).delete();
@@ -3614,20 +3632,33 @@
           `;
         }
 
-        // 2. FAILED CARD (With Auto-Refund Badge & Retry!)
-        if (c.status === 'failed') {
-          const refundBadge = c.refunded && Number(c.cost || 0) > 0
-            ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10.5px] font-semibold text-emerald-300">💎 +${Number(c.cost)} Cr Refunded</span>`
-            : '';
+        // 2. FAILED / CANCELLED CARD (With Verified Auto-Refund Badge & Pending Retry!)
+        if (c.status === 'failed' || c.status === 'cancelled') {
+          const isCancelled = c.status === 'cancelled';
+          const clipCostNum = Math.max(0, Number(c.cost || 0));
+          const refundBadge = clipCostNum > 0
+            ? (c.refunded
+                ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10.5px] font-semibold text-emerald-300">💎 +${clipCostNum} Cr Refunded</span>`
+                : (c.refundPending
+                    ? `<button type="button" onclick="retrySingleClipRefund('${c.id}')" class="px-2.5 py-0.5 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[10px] font-semibold text-amber-200 cursor-pointer transition">⏳ Retry +${clipCostNum} Cr</button>`
+                    : `<span class="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] text-neutral-300">No Refund</span>`))
+            : `<span class="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] text-neutral-400">0 Cr</span>`;
+          const shellCls = isCancelled
+            ? 'bg-amber-950/20 border-amber-500/30'
+            : 'bg-red-950/25 border-red-500/30';
+          const titleHtml = isCancelled
+            ? '<span class="text-xs font-semibold text-amber-300">Stopped by User</span>'
+            : '<span class="text-xs font-semibold text-red-400">Generation Failed</span>';
+          const msgCls = isCancelled ? 'text-amber-100/90' : 'text-red-200/90';
           return `
             <div data-prompt="${escHtml((c.prompt || '').toLowerCase())}"
-              class="rounded-[22px] bg-red-950/25 border border-red-500/30 ${aspectCls} w-full p-4 flex flex-col justify-between relative overflow-hidden">
-              <div class="flex items-start justify-between gap-2">
-                <span class="text-xs font-semibold text-red-400">Generation Failed</span>
+              class="rounded-[22px] border ${shellCls} ${aspectCls} w-full p-4 flex flex-col justify-between relative overflow-hidden">
+              <div class="flex items-start justify-between gap-2 flex-wrap">
+                ${titleHtml}
                 ${refundBadge}
               </div>
               <div class="space-y-1 my-auto py-2">
-                <p class="text-[11px] text-red-200/90 line-clamp-3">${escHtml(c.errorMessage || 'VPS browser unavailable')}</p>
+                <p class="text-[11px] ${msgCls} line-clamp-3">${escHtml(c.errorMessage || (isCancelled ? 'Cancelled before completion' : 'VPS browser unavailable'))}</p>
                 <p class="text-[10.5px] text-neutral-400 line-clamp-2">${escHtml(c.prompt)}</p>
               </div>
               <div class="flex items-center gap-2">
@@ -3760,6 +3791,10 @@
       if (!activeProjectId) return;
       const proj = customerProjects.find(p => p.id === activeProjectId);
       const target = proj && (proj.clips || []).find(c => c.id === clipId);
+      if (target && target.status === 'processing') {
+        showToast('চলমান প্রসেস ডিলিট করা যাবে না — আগে চারকোনা Stop (■) বাটন দিয়ে বন্ধ করুন।');
+        return;
+      }
       const msg = isImageClip(target) ? 'এই ইমেজটি ডিলিট করতে চান?' : 'এই ভিডিও ক্লিপটি ডিলিট করতে চান?';
       if (!confirm(msg)) return;
       const projId = activeProjectId;
@@ -3837,6 +3872,10 @@
     function handlePromptKeydown(e) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
+        if (isGeneratingSubmit || getActiveProcessingJob()) {
+          showToast('একটি প্রসেস চলছে — নতুন রিকোয়েস্টের আগে চারকোনা Stop (■) বাটনে ক্লিক করে বন্ধ করুন।');
+          return;
+        }
         handleGenerate();
       }
     }
@@ -4182,11 +4221,245 @@
       }
     }
 
+    /* ================= HOLD / SQUARE STOP BUTTON & VERIFIED CREDITS HELPERS ================= */
+    function getActiveProcessingJob() {
+      const findInProj = (proj) => {
+        if (!proj || !Array.isArray(proj.clips)) return null;
+        const procClips = proj.clips.filter(c => c && c.status === 'processing');
+        if (!procClips.length) return null;
+        const first = procClips[0];
+        const isNativeBatch = Boolean(first.nativeBatch && first.batchId);
+        const jobKey = isNativeBatch ? first.batchId : first.id;
+        const batchClips = isNativeBatch
+          ? procClips.filter(c => c.batchId === jobKey)
+          : [first];
+        return {
+          projectId: proj.id,
+          projectTitle: proj.title || 'Project',
+          jobId: jobKey,
+          clipIds: batchClips.map(c => c.id),
+          batchIndices: batchClips.map(c => Number(c.batchIndex || 1)),
+          mode: first.mode || (isImageClip(first) ? 'image' : 'video'),
+          serverSlot: Number(first.serverSlot || assignedSlotNumber),
+          inOtherProject: proj.id !== activeProjectId
+        };
+      };
+
+      if (activeProjectId) {
+        const activeProj = customerProjects.find(p => p.id === activeProjectId);
+        const found = findInProj(activeProj);
+        if (found) return found;
+      }
+      for (const proj of customerProjects) {
+        if (proj.id === activeProjectId) continue;
+        const found = findInProj(proj);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    function updateGenerateButtonState() {
+      const btn = document.getElementById('btn-submit-gen');
+      const inp = document.getElementById('prompt-input');
+      if (!btn) return;
+      const activeJob = getActiveProcessingJob();
+      const holding = Boolean(isGeneratingSubmit || isStoppingGeneration || activeJob);
+
+      if (isStoppingGeneration) {
+        btn.disabled = true;
+        btn.dataset.mode = 'stopping';
+        btn.title = 'Stopping process...';
+        btn.className = 'w-9 h-9 rounded-lg bg-amber-500/25 border border-amber-400/50 text-amber-200 flex items-center justify-center shrink-0 transition-all shadow cursor-wait';
+        btn.innerHTML = '<span class="w-4 h-4 border-2 border-amber-300 border-t-transparent rounded-full animate-spin"></span>';
+      } else if (isGeneratingSubmit && !activeJob) {
+        btn.disabled = true;
+        btn.dataset.mode = 'submitting';
+        btn.title = 'Submitting request...';
+        btn.className = 'w-9 h-9 rounded-lg bg-white/90 text-black flex items-center justify-center shrink-0 transition-all shadow cursor-wait';
+        btn.innerHTML = '<span class="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin"></span>';
+      } else if (activeJob) {
+        btn.disabled = false;
+        btn.dataset.mode = 'stop';
+        const cntLabel = activeJob.clipIds.length > 1 ? ` (${activeJob.clipIds.length} items)` : '';
+        btn.title = activeJob.inOtherProject
+          ? `Running in "${activeJob.projectTitle}"${cntLabel} — Click to stop & refund`
+          : `Stop generation${cntLabel} (Cancel & refund)`;
+        btn.className = 'w-9 h-9 rounded-lg bg-white hover:bg-red-50 text-black border border-red-400/65 flex items-center justify-center shrink-0 transition-all shadow-lg ring-2 ring-red-500/35 cursor-pointer';
+        btn.innerHTML = '<svg class="w-3.5 h-3.5 fill-current animate-pulse" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/></svg>';
+      } else {
+        btn.disabled = false;
+        btn.dataset.mode = 'generate';
+        btn.title = state.mode === 'image' ? 'Generate image' : 'Generate video';
+        btn.className = 'w-9 h-9 rounded-full bg-white hover:bg-neutral-200 text-black flex items-center justify-center shrink-0 transition-all shadow cursor-pointer';
+        btn.innerHTML = '<svg class="w-4 h-4 stroke-current fill-none" stroke-width="2" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+      }
+
+      if (inp) {
+        inp.placeholder = holding
+          ? (activeJob && activeJob.inOtherProject
+              ? `Running in "${activeJob.projectTitle}" — Press ■ to stop`
+              : 'Generation running... Press ■ button to stop')
+          : 'What do you want to create?';
+      }
+    }
+
+    async function handleSubmitOrStop() {
+      if (isStoppingGeneration) return;
+      if (isGeneratingSubmit) {
+        showToast('Please wait, submitting request...');
+        return;
+      }
+      const activeJob = getActiveProcessingJob();
+      if (activeJob) {
+        await cancelActiveGeneration(activeJob);
+        return;
+      }
+      await handleGenerate();
+    }
+
+    async function cancelActiveGeneration(activeJob) {
+      if (!activeJob || !activeJob.projectId || !activeJob.clipIds.length || isStoppingGeneration) return;
+      isStoppingGeneration = true;
+      updateGenerateButtonState();
+
+      const { projectId, jobId, clipIds } = activeJob;
+      cancelledJobIds.add(jobId);
+      clipIds.forEach(cid => cancelledJobIds.add(cid));
+
+      // 1. Stop polling timer immediately
+      const pTimer = activePollTimers.get(jobId);
+      if (pTimer) { clearTimeout(pTimer); activePollTimers.delete(jobId); }
+      clipIds.forEach(cid => {
+        const ct = activePollTimers.get(cid);
+        if (ct) { clearTimeout(ct); activePollTimers.delete(cid); }
+        lastProgressSyncMap.delete(cid);
+      });
+
+      // 2. Abort any in-flight POST /api/v1/jobs HTTP call
+      const abCtrl = inFlightAbortControllers.get(jobId);
+      if (abCtrl) { try { abCtrl.abort(); } catch (e) {} inFlightAbortControllers.delete(jobId); }
+      inFlightDispatches.delete(jobId);
+      clipIds.forEach(cid => inFlightDispatches.delete(cid));
+
+      // 3. Tell VPS worker to abort & force-close the running Chromium tab immediately (non-blocking if unreachable)
+      const workerBase = normalizeWorkerUrl(assignedStreamUrl);
+      fetchWithTimeout(`${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clipIds, reason: 'user_stop', cancelledAt: Date.now() })
+      }, 8000).catch(() => {});
+
+      try {
+        // 4. Mark all remaining processing clips in this batch as cancelled & refund accurately!
+        await failClipsBatch(projectId, clipIds, 'Stopped by user', { isCancel: true });
+      } finally {
+        isStoppingGeneration = false;
+        updateGenerateButtonState();
+      }
+    }
+
+    async function adjustUserCreditsVerified(ownerUid, delta, label = 'ক্রেডিট আপডেট') {
+      const numDelta = Number(delta || 0);
+      if (!ownerUid || !Number.isFinite(numDelta) || numDelta === 0) return { ok: true, before: null, after: null };
+      const userRef = db.collection('users').doc(ownerUid);
+      let lastErr = null;
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          const beforeSnap = await withTimeout(userRef.get(), 10000, `${label} (ব্যালেন্স লোড)`);
+          if (!beforeSnap.exists) throw new Error('User record not found');
+          const beforeCredits = Number(beforeSnap.data().credits ?? 0);
+          const expectedAfter = Math.max(0, beforeCredits + numDelta);
+
+          let updatedSnap = null;
+          let usedAbsolute = false;
+          try {
+            updatedSnap = await withTimeout(
+              userRef.update({ credits: firebase.firestore.FieldValue.increment(numDelta) }),
+              10000,
+              label
+            );
+          } catch (incErr) {
+            // If server rejected `credits+`/`credits-` modifier (400/422), retry directly with numeric balance
+            if (incErr && (incErr.status === 400 || incErr.status === 422)) {
+              usedAbsolute = true;
+              updatedSnap = await withTimeout(userRef.update({ credits: expectedAfter }), 10000, label);
+            } else {
+              throw incErr;
+            }
+          }
+
+          let afterCredits = updatedSnap && updatedSnap.exists ? Number(updatedSnap.data().credits) : NaN;
+          if (!Number.isFinite(afterCredits)) {
+            const verifySnap = await withTimeout(userRef.get(), 8000, `${label} (যাচাই)`);
+            afterCredits = verifySnap.exists ? Number(verifySnap.data().credits ?? NaN) : NaN;
+          }
+
+          // Guard against a silent no-op where server returned 200 without moving `credits`
+          if (!usedAbsolute && Number.isFinite(afterCredits) && Math.abs(afterCredits - beforeCredits) < 0.001) {
+            console.warn(`[Credits] Modifier appeared unchanged (${beforeCredits} + ${numDelta} => ${afterCredits}); retrying explicit value ${expectedAfter}`);
+            const absSnap = await withTimeout(userRef.update({ credits: expectedAfter }), 10000, `${label} (নিশ্চিতকরণ)`);
+            afterCredits = absSnap && absSnap.exists ? Number(absSnap.data().credits ?? expectedAfter) : expectedAfter;
+          }
+
+          if (currentSessionUser && currentSessionUser.id === ownerUid && Number.isFinite(afterCredits)) {
+            currentSessionUser = { ...currentSessionUser, credits: afterCredits };
+            syncProfileDetails(currentSessionUser);
+          }
+          return { ok: true, before: beforeCredits, after: afterCredits };
+        } catch (err) {
+          lastErr = err;
+          console.warn(`[Credits] Attempt ${attempt}/3 failed for ${label}:`, err);
+          if (attempt < 3) await new Promise(r => setTimeout(r, 900 * attempt));
+        }
+      }
+      throw lastErr || new Error(`${label} ব্যর্থ হয়েছে`);
+    }
+
+    function retrySingleClipRefund(clipId) {
+      if (!activeProjectId || !clipId) return;
+      failClipsBatch(activeProjectId, [clipId], 'Retrying pending refund', { isRetryPending: true });
+    }
+
+    async function retryAllPendingRefunds() {
+      if (isRetryingPendingRefunds || !currentSessionUser) return;
+      const pendingByProj = new Map();
+      const nowMs = Date.now();
+      for (const proj of customerProjects) {
+        const ids = (proj.clips || [])
+          .filter(c =>
+            c && c.refundPending === true && c.refunded !== true &&
+            c.status !== 'completed' && Number(c.cost || 0) > 0 &&
+            !refundingClipIds.has(c.id) &&
+            (nowMs - Number(c.refundAttemptedAt || 0)) > 15000
+          )
+          .map(c => c.id);
+        if (ids.length) pendingByProj.set(proj.id, ids);
+      }
+      if (!pendingByProj.size) return;
+      isRetryingPendingRefunds = true;
+      try {
+        for (const [projId, ids] of pendingByProj.entries()) {
+          await failClipsBatch(projId, ids, 'Auto-retrying pending refund', { isRetryPending: true });
+        }
+      } finally {
+        isRetryingPendingRefunds = false;
+      }
+    }
+
     /* ================= GENERATION & VPS WORKER (Live Image + Video Modes) ================= */
     async function handleGenerate() {
       if (!currentSessionUser || !activeProjectId) return;
       if (isGeneratingSubmit) {
         showToast('Please wait, submitting previous request...');
+        return;
+      }
+      const existingActive = getActiveProcessingJob();
+      if (existingActive) {
+        showToast(existingActive.inOtherProject
+          ? `আগের প্রসেস চলছে ("${existingActive.projectTitle}") — আগে Stop (■) বাটনে ক্লিক করুন।`
+          : 'একটি প্রসেস চলছে — শেষ না হওয়া পর্যন্ত অপেক্ষা করুন অথবা চারকোনা Stop (■) বাটনে ক্লিক করুন।');
+        updateGenerateButtonState();
         return;
       }
       const inp = document.getElementById('prompt-input');
@@ -4214,10 +4487,9 @@
         : (state.selectedVideoModelName || state.selectedModelName || currentSessionUser.assignedModel || 'Veo 3.1 Fast');
       const unitCost = isImgModeEarly ? 0 : Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
       const totalCost = unitCost * batchCount;
-      const genBtn = document.getElementById('btn-submit-gen');
       const targetProjId = activeProjectId;
       isGeneratingSubmit = true;
-      if (genBtn) genBtn.disabled = true;
+      updateGenerateButtonState();
 
       let freshUserSnap, freshProjSnap;
       try {
@@ -4231,14 +4503,14 @@
         );
       } catch (chkErr) {
         isGeneratingSubmit = false;
-        if (genBtn) genBtn.disabled = false;
+        updateGenerateButtonState();
         showToast('সার্ভার থেকে ক্রেডিট যাচাই করা যায়নি: ' + (chkErr.message || chkErr));
         return;
       }
 
       if (!freshUserSnap.exists) {
         isGeneratingSubmit = false;
-        if (genBtn) genBtn.disabled = false;
+        updateGenerateButtonState();
         logoutClient();
         return;
       }
@@ -4248,14 +4520,14 @@
 
       if (freshUser.active === false) {
         isGeneratingSubmit = false;
-        if (genBtn) genBtn.disabled = false;
+        updateGenerateButtonState();
         alert("আপনার অ্যাকাউন্টটি সাময়িক স্থগিত করা হয়েছে।");
         logoutClient();
         return;
       }
       if (freshUser.expiryDate && isExpiryPassed(freshUser.expiryDate)) {
         isGeneratingSubmit = false;
-        if (genBtn) genBtn.disabled = false;
+        updateGenerateButtonState();
         alert("আপনার অ্যাকাউন্টের মেয়াদ শেষ হয়ে গেছে।");
         logoutClient();
         return;
@@ -4263,13 +4535,13 @@
       const currentCredits = Number(freshUser.credits ?? 0);
       if (totalCost > 0 && currentCredits < totalCost) {
         isGeneratingSubmit = false;
-        if (genBtn) genBtn.disabled = false;
+        updateGenerateButtonState();
         showToast(`Insufficient credits! (${currentCredits.toLocaleString()} Cr available, need ${totalCost} Cr for x${batchCount})`);
         return;
       }
       if (!freshProjSnap.exists) {
         isGeneratingSubmit = false;
-        if (genBtn) genBtn.disabled = false;
+        updateGenerateButtonState();
         showToast('Project not found!');
         return;
       }
@@ -4292,14 +4564,14 @@
       const resolvedThink = isImgMode ? (state.thinkingLevel || 'medium') : '';
 
       const baseTs = Date.now();
-      const batchId = `batch_${baseTs}`;
+      const batchJobId = batchCount === 1 ? `clip_${baseTs}` : `batch_${baseTs}`;
 
       const newClipsBatch = [];
       for (let idx = 0; idx < batchCount; idx++) {
-        const clipId = batchCount === 1 ? `clip_${baseTs}` : `clip_${baseTs}_${idx + 1}`;
+        const clipId = batchCount === 1 ? batchJobId : `clip_${baseTs}_${idx + 1}`;
         newClipsBatch.push({
           id: clipId,
-          batchId,
+          batchId: batchJobId,
           nativeBatch: true,
           batchIndex: idx + 1,
           batchCount,
@@ -4332,10 +4604,9 @@
       }
 
       try {
-        // Deduct total batch credits atomically for Video mode; Image mode stays 0 credits (free).
-        const userRef = db.collection('users').doc(currentSessionUser.id);
+        // Deduct total batch credits with server verification for Video mode; Image mode stays 0 credits.
         if (totalCost > 0) {
-          await withTimeout(userRef.update({ credits: firebase.firestore.FieldValue.increment(-totalCost) }), 10000, 'ক্রেডিট কাটা');
+          await adjustUserCreditsVerified(currentSessionUser.id, -totalCost, 'ক্রেডিট কাটা');
         }
         try {
           await withProjectWriteLock(targetProjId, async () => {
@@ -4349,35 +4620,34 @@
           });
         } catch (projErr) {
           if (totalCost > 0) {
-            await userRef.update({ credits: firebase.firestore.FieldValue.increment(totalCost) }).catch(() => {});
+            try {
+              await adjustUserCreditsVerified(currentSessionUser.id, totalCost, 'ক্রেডিট রোলব্যাক');
+            } catch (rbErr) {
+              alert(`প্রজেক্ট সেভ ব্যর্থ হয়েছে এবং ${totalCost} ক্রেডিট রোলব্যাক অটোমেটিক সম্পন্ন হয়নি। অনুগ্রহ করে অ্যাডমিনকে জানান।`);
+            }
           }
           throw projErr;
         }
       } catch (batchErr) {
         isGeneratingSubmit = false;
-        if (genBtn) genBtn.disabled = false;
+        updateGenerateButtonState();
         showToast('Failed to start generation: ' + (batchErr.message || batchErr));
         return;
+      }
+
+      // Immediately update local cache so button flips cleanly into Square Stop mode even before SSE echo
+      const localProj = customerProjects.find(p => p.id === targetProjId);
+      if (localProj) {
+        localProj.clips = [...newClipsBatch, ...(Array.isArray(localProj.clips) ? localProj.clips : [])];
       }
 
       inp.value = '';
       clearPromptAttachments();
       autoResizePrompt(inp);
       isGeneratingSubmit = false;
-      if (genBtn) genBtn.disabled = false;
+      updateGenerateButtonState();
 
       const clipIds = newClipsBatch.map(nc => nc.id);
-      const batchJobId = batchCount === 1 ? clipIds[0] : batchId;
-      // Keep nativeBatch jobId consistent even for batchCount===1
-      if (batchCount === 1) {
-        newClipsBatch[0].batchId = clipIds[0];
-        withProjectWriteLock(targetProjId, async () => {
-          const snap = await db.collection('flow_projects').doc(targetProjId).get();
-          if (!snap.exists) return;
-          const fixed = (snap.data().clips || []).map(c => c.id === clipIds[0] ? { ...c, batchId: clipIds[0] } : c);
-          await db.collection('flow_projects').doc(targetProjId).update({ clips: fixed });
-        }).catch(() => {});
-      }
 
       // Record each output card for Admin dashboard visibility
       newClipsBatch.forEach((nc) => {
@@ -4453,16 +4723,30 @@
 
       const maxSlotWaitRetries = 12;
       for (let attempt = 0; attempt <= maxSlotWaitRetries; attempt++) {
+        if (cancelledJobIds.has(jobId) || !currentSessionUser) {
+          inFlightDispatches.delete(jobId);
+          inFlightAbortControllers.delete(jobId);
+          return;
+        }
+        const abCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        if (abCtrl) inFlightAbortControllers.set(jobId, abCtrl);
+        const abTimer = abCtrl ? setTimeout(() => abCtrl.abort(), refPayloads.length > 0 ? 35000 : 18000) : null;
         try {
-          const res = await fetchWithTimeout(`${workerBase}/api/v1/jobs`, {
+          const res = await fetch(`${workerBase}/api/v1/jobs`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: payload
-          }, refPayloads.length > 0 ? 35000 : 18000);
+            body: payload,
+            signal: abCtrl ? abCtrl.signal : undefined
+          });
+          if (abTimer) clearTimeout(abTimer);
+          inFlightAbortControllers.delete(jobId);
+          if (cancelledJobIds.has(jobId)) {
+            inFlightDispatches.delete(jobId);
+            return;
+          }
           const data = await res.json().catch(() => ({}));
           if (res.status === 503 && attempt < maxSlotWaitRetries) {
             await new Promise(r => setTimeout(r, 10000));
-            if (!currentSessionUser) { inFlightDispatches.delete(jobId); return; }
             continue;
           }
           inFlightDispatches.delete(jobId);
@@ -4472,6 +4756,12 @@
           startBatchJobPolling(workerBase, projId, data.jobId, clipIds, clipsBatch.map(c => Number(c.batchIndex || 1)));
           return;
         } catch (err) {
+          if (abTimer) clearTimeout(abTimer);
+          inFlightAbortControllers.delete(jobId);
+          if (cancelledJobIds.has(jobId)) {
+            inFlightDispatches.delete(jobId);
+            return;
+          }
           if (attempt < 1 && /abort|timeout|fetch/i.test(String(err?.name || '') + ' ' + String(err?.message || ''))) {
             await new Promise(r => setTimeout(r, 3000));
             continue;
@@ -4480,11 +4770,14 @@
           const errMsg = err?.name === 'AbortError'
             ? 'VPS worker request timed out (server busy)'
             : (err.message || String(err));
-          for (const cid of clipIds) {
-            await failProjectClip(projId, cid, errMsg);
-          }
+          await failClipsBatch(projId, clipIds, errMsg);
           return;
         }
+      }
+      inFlightDispatches.delete(jobId);
+      inFlightAbortControllers.delete(jobId);
+      if (!cancelledJobIds.has(jobId)) {
+        await failClipsBatch(projId, clipIds, 'All browser servers remained busy. Please try again.');
       }
     }
 
@@ -4515,15 +4808,26 @@
         clipIds.forEach(cid => lastProgressSyncMap.delete(cid));
       };
 
+      const failRemaining = async (msg, opts = {}) => {
+        const rem = [];
+        for (let i = 0; i < clipIds.length; i++) {
+          if (!doneIndices.has(i)) rem.push(clipIds[i]);
+        }
+        if (rem.length) await failClipsBatch(projId, rem, msg, opts);
+        else updateGenerateButtonState();
+      };
+
       const pollOnce = async () => {
-        if (stopped || !activePollTimers.has(jobId)) return;
+        if (stopped || cancelledJobIds.has(jobId) || !activePollTimers.has(jobId)) {
+          stopPoll();
+          return;
+        }
         try {
           const sr = await fetchWithTimeout(`${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' }, 8000);
+          if (stopped || cancelledJobIds.has(jobId)) { stopPoll(); return; }
           if (sr.status === 404) {
             stopPoll();
-            for (let i = 0; i < clipIds.length; i++) {
-              if (!doneIndices.has(i)) await failProjectClip(projId, clipIds[i], 'Job expired on VPS worker');
-            }
+            await failRemaining('Job expired on VPS worker');
             return;
           }
           const st = await sr.json();
@@ -4564,26 +4868,21 @@
             usedOutputKeys.add(outKey);
             const outIdx = Number(matchedOut.index || wantIdx);
             const outIsImg = matchedOut.mediaType === 'image' || st.mode === 'image' || /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(String(targetUrl));
+            if (cancelledJobIds.has(jobId) || stopped) return;
             doneIndices.add(i);
             await finalizeProjectClip(projId, clipIds[i], targetUrl, outIsImg ? 'image' : 'video', jobId, workerBase, '', outIdx);
           }
 
           if (st.status === 'completed') {
             stopPoll();
-            // Partial success safety: if Flow returned fewer than requested xN, refund ONLY undelivered cards
-            for (let i = 0; i < clipIds.length; i++) {
-              if (!doneIndices.has(i)) {
-                await failProjectClip(projId, clipIds[i], st.partialError || `Google Flow returned ${outputs.length}/${clipIds.length} outputs`);
-              }
-            }
+            await failRemaining(st.partialError || `Google Flow returned ${outputs.length}/${clipIds.length} outputs`);
             return;
           } else if (st.status === 'failed') {
             stopPoll();
-            for (let i = 0; i < clipIds.length; i++) {
-              if (!doneIndices.has(i)) {
-                await failProjectClip(projId, clipIds[i], st.error || 'Generation failed on Google Flow');
-              }
-            }
+            await failRemaining(
+              st.error || (st.cancelled ? 'Stopped by user' : 'Generation failed on Google Flow'),
+              { isCancel: Boolean(st.cancelled) }
+            );
             return;
           } else if (typeof st.progress === 'number' && st.progress > lastProgress) {
             lastProgress = st.progress;
@@ -4595,9 +4894,7 @@
           consecutivePollErrors++;
           if (consecutivePollErrors >= 6) {
             stopPoll();
-            for (let i = 0; i < clipIds.length; i++) {
-              if (!doneIndices.has(i)) await failProjectClip(projId, clipIds[i], 'Lost connection to VPS worker');
-            }
+            await failRemaining('Lost connection to VPS worker');
             return;
           }
         }
@@ -4628,6 +4925,7 @@
         withProjectWriteLock(projId, async () => {
           const _targetRef = proj && (proj.clips || []).find(c => c.id === clipId);
           const _pollKey = (_targetRef && _targetRef.batchId) || clipId;
+          if (cancelledJobIds.has(_pollKey) || cancelledJobIds.has(clipId)) return;
           if (!activePollTimers.has(_pollKey) && !activePollTimers.has(clipId)) return;
           const snap = await db.collection('flow_projects').doc(projId).get();
           if (!snap.exists) return;
@@ -4684,11 +4982,16 @@
           }
         }
 
+        let skippedCancelled = false;
         const saveIntoProject = async (urlVal) => {
           await withProjectWriteLock(projId, async () => {
             const projDoc = await withTimeout(db.collection('flow_projects').doc(projId).get(), 10000, 'প্রজেক্ট লোড');
             if (!projDoc.exists) return;
             const existingClip = (projDoc.data().clips || []).find(c => c.id === clipId);
+            if (!existingClip || existingClip.status === 'cancelled' || existingClip.status === 'failed' || existingClip.refunded === true || cancelledJobIds.has(clipId) || (jobId && cancelledJobIds.has(jobId))) {
+              skippedCancelled = true;
+              return;
+            }
             finalIsImg = finalIsImg || Boolean(existingClip && existingClip.mode === 'image');
             const clips = (projDoc.data().clips || []).map(c => {
               if (c.id !== clipId) return c;
@@ -4718,11 +5021,22 @@
           }
         }
 
+        if (skippedCancelled) {
+          if (finalIsImg && canAckServerDelete) ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
+          updateGenerateButtonState();
+          return;
+        }
+
         // Only delete the VPS image file AFTER the customer's project record is safely saved!
         if (finalIsImg && canAckServerDelete) {
           ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
         }
 
+        const _lp = customerProjects.find(p => p.id === projId);
+        if (_lp && Array.isArray(_lp.clips)) {
+          _lp.clips = _lp.clips.map(c => c.id === clipId ? { ...c, status: 'completed', progress: 100 } : c);
+        }
+        updateGenerateButtonState();
         db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
         showToast(finalIsImg ? 'Image ready! Saved to project & cleared from server.' : 'Video ready! Click card to preview or download.');
       } catch (err) {
@@ -4731,58 +5045,154 @@
       }
     }
 
-    async function failProjectClip(projId, clipId, errorMessage) {
-      if (refundingClipIds.has(clipId)) return;
-      refundingClipIds.add(clipId);
+    async function failClipsBatch(projId, clipIds, errorMessage, opts = {}) {
+      const isCancel = Boolean(opts && opts.isCancel);
+      const isRetryPending = Boolean(opts && opts.isRetryPending);
+      const uniqueIds = Array.from(new Set((clipIds || []).filter(Boolean))).filter(id => !refundingClipIds.has(id));
+      if (!uniqueIds.length) {
+        updateGenerateButtonState();
+        return 0;
+      }
+      uniqueIds.forEach(id => refundingClipIds.add(id));
+
       const projRef = db.collection('flow_projects').doc(projId);
+      const finalStatus = isCancel ? 'cancelled' : 'failed';
+      const idSet = new Set(uniqueIds);
+      const refundToken = `rtok_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      let ownerUid = currentSessionUser && currentSessionUser.id;
+      let pendingClipsToCredit = []; // [{ id, cost }]
       let refundedCredits = 0;
+      let creditFailed = false;
 
       try {
+        // PHASE 1: Atomically mark target clips failed/cancelled + refundPending: true (NEVER marks refunded:true before credits arrive!)
         await withProjectWriteLock(projId, async () => {
           const projSnap = await withTimeout(projRef.get(), 10000, 'প্রজেক্ট যাচাই');
           if (!projSnap.exists) return;
           const pData = projSnap.data() || {};
+          ownerUid = pData.userId || ownerUid;
           const clips = Array.isArray(pData.clips) ? pData.clips : [];
-          const targetClip = clips.find(c => c.id === clipId);
-          if (targetClip && targetClip.refunded !== true && targetClip.status !== 'failed' && targetClip.status !== 'completed') {
-            const amountToRefund = Math.max(0, Number(targetClip.cost || 0));
-            const updatedClips = clips.map(c =>
-              c.id === clipId ? { ...c, status: 'failed', errorMessage, refunded: amountToRefund > 0 } : c
-            );
-            await withTimeout(projRef.update({ clips: updatedClips, updatedAtMs: Date.now() }), 10000, 'ক্লিপ স্ট্যাটাস আপডেট');
 
-            const ownerUid = pData.userId || (currentSessionUser && currentSessionUser.id);
-            if (amountToRefund > 0 && ownerUid) {
-              try {
-                await withTimeout(db.collection('users').doc(ownerUid).update({
-                  credits: firebase.firestore.FieldValue.increment(amountToRefund)
-                }), 10000, 'ক্রেডিট রিফান্ড');
-                refundedCredits = amountToRefund;
-              } catch (refErr) {
-                const rbClips = updatedClips.map(c =>
-                  c.id === clipId ? { ...c, refunded: false } : c
-                );
-                await projRef.update({ clips: rbClips }).catch(() => {});
-                throw refErr;
-              }
+          const eligibleIds = [];
+          const updatedClips = clips.map(c => {
+            if (!idSet.has(c.id)) return c;
+            if (c.status === 'completed' || c.refunded === true) return c;
+            const clipCost = Math.max(0, Number(c.cost || 0));
+            const okState = isRetryPending
+              ? (c.refundPending === true && clipCost > 0)
+              : (c.status === 'processing' || (c.refundPending === true && clipCost > 0));
+            if (!okState) return c;
+            eligibleIds.push(c.id);
+            const nextStatus = isRetryPending ? (c.status || 'failed') : finalStatus;
+            const nextMsg = isRetryPending ? (c.errorMessage || errorMessage) : errorMessage;
+            return {
+              ...c,
+              status: nextStatus,
+              errorMessage: nextMsg,
+              refunded: false,
+              refundPending: clipCost > 0,
+              refundToken: clipCost > 0 ? refundToken : '',
+              refundAttemptedAt: Date.now()
+            };
+          });
+
+          if (!eligibleIds.length) return;
+          await withTimeout(projRef.update({ clips: updatedClips, updatedAtMs: Date.now() }), 12000, 'ক্লিপ স্ট্যাটাস আপডেট');
+
+          // Optimistic cross-device lock check: only credit clips whose refundToken still matches ours!
+          const paidEligible = updatedClips.filter(c => eligibleIds.includes(c.id) && Math.max(0, Number(c.cost || 0)) > 0);
+          if (paidEligible.length > 0) {
+            const verifySnap = await withTimeout(projRef.get(), 10000, 'রিফান্ড লক যাচাই');
+            if (verifySnap.exists) {
+              const vClips = Array.isArray(verifySnap.data().clips) ? verifySnap.data().clips : [];
+              pendingClipsToCredit = vClips
+                .filter(c => idSet.has(c.id) && c.refundToken === refundToken && c.refunded !== true && c.refundPending === true)
+                .map(c => ({ id: c.id, cost: Math.max(0, Number(c.cost || 0)) }));
             }
           }
+
+          // Update local copy immediately so Square Stop button releases cleanly
+          const lp = customerProjects.find(p => p.id === projId);
+          if (lp) lp.clips = updatedClips;
         });
+
+        updateGenerateButtonState();
+
+        // PHASE 2: Credit user balance with 3x retry + server verification + absolute fallback!
+        const totalRefund = pendingClipsToCredit.reduce((sum, x) => sum + x.cost, 0);
+        if (totalRefund > 0 && ownerUid) {
+          try {
+            await adjustUserCreditsVerified(ownerUid, totalRefund, 'ক্রেডিট রিফান্ড');
+            refundedCredits = totalRefund;
+
+            // PHASE 3: Mark ONLY verified-credited clips as refunded: true, refundPending: false
+            const creditedIdSet = new Set(pendingClipsToCredit.map(x => x.id));
+            await withProjectWriteLock(projId, async () => {
+              const postSnap = await withTimeout(projRef.get(), 10000, 'রিফান্ড স্ট্যাটাস সেভ');
+              if (!postSnap.exists) return;
+              const postClips = (Array.isArray(postSnap.data().clips) ? postSnap.data().clips : []).map(c =>
+                creditedIdSet.has(c.id)
+                  ? { ...c, refunded: true, refundPending: false, refundedAmount: Math.max(0, Number(c.cost || 0)), refundedAt: Date.now() }
+                  : c
+              );
+              await withTimeout(projRef.update({ clips: postClips, updatedAtMs: Date.now() }), 12000, 'রিফান্ড কনফার্ম');
+              const lp = customerProjects.find(p => p.id === projId);
+              if (lp) lp.clips = postClips;
+            });
+
+            // Sync video_jobs records for Admin visibility
+            pendingClipsToCredit.forEach(item => {
+              const _jobUpd = { refunded: true, refundedAmount: item.cost };
+              if (!isRetryPending) { _jobUpd.status = finalStatus; _jobUpd.errorMessage = errorMessage; }
+              db.collection('video_jobs').doc(item.id).update(_jobUpd).catch(() => {});
+            });
+          } catch (refErr) {
+            creditFailed = true;
+            console.error('Verified refund failed (marked refundPending for auto-retry):', refErr);
+            pendingClipsToCredit.forEach(item => {
+              db.collection('video_jobs').doc(item.id).update({
+                status: finalStatus,
+                refunded: false,
+                errorMessage: `${errorMessage} [refund pending]`
+              }).catch(() => {});
+            });
+          }
+        } else if (!isRetryPending) {
+          uniqueIds.forEach(cid => {
+            db.collection('video_jobs').doc(cid).update({
+              status: finalStatus,
+              refunded: false,
+              errorMessage
+            }).catch(() => {});
+          });
+        }
       } catch (txErr) {
-        console.error('Refund error:', txErr);
+        console.error('failClipsBatch error:', txErr);
       } finally {
-        refundingClipIds.delete(clipId);
+        uniqueIds.forEach(id => refundingClipIds.delete(id));
+        updateGenerateButtonState();
       }
 
-      db.collection('video_jobs').doc(clipId).update({
-        status: 'failed',
-        refunded: refundedCredits > 0,
-        errorMessage
-      }).catch(() => {});
+      if (isRetryPending && refundedCredits === 0 && !creditFailed) return 0;
 
-      showToast(refundedCredits > 0
-        ? `Failed · +${refundedCredits} Cr automatically refunded!`
-        : `Error: ${errorMessage}`);
+      if (refundedCredits > 0) {
+        showToast(isCancel
+          ? `প্রসেস বন্ধ হয়েছে • +${refundedCredits} Cr রিফান্ড সম্পন্ন!`
+          : `Failed · +${refundedCredits} Cr automatically refunded!`);
+      } else if (creditFailed) {
+        showToast(`রিফান্ড পেন্ডিং রয়েছে — কার্ডের "Retry" বাটনে ক্লিক করুন বা পেজ রিলোড করুন।`);
+      } else if (isCancel) {
+        showToast('প্রসেস বন্ধ করা হয়েছে।');
+      } else {
+        showToast(`Error: ${errorMessage}`);
+      }
+      return refundedCredits;
+    }
+
+    // Legacy single-clip wrapper kept for full compatibility
+    async function failProjectClip(projId, clipId, errorMessage, opts = {}) {
+      return failClipsBatch(projId, [clipId], errorMessage, opts);
     }
 
     /* ================= FULLSCREEN VIDEO EDITOR (ALL 13+ FUNCTIONS!) ================= */
@@ -5189,9 +5599,15 @@
       closeVideoEditor();
       activePollTimers.forEach(t => { clearTimeout(t); clearInterval(t); });
       activePollTimers.clear();
+      inFlightAbortControllers.forEach(c => { try { c.abort(); } catch (e) {} });
+      inFlightAbortControllers.clear();
       inFlightDispatches.clear();
+      cancelledJobIds.clear();
       lastProgressSyncMap.clear();
       isGeneratingSubmit = false;
+      isStoppingGeneration = false;
+      isRetryingPendingRefunds = false;
+      updateGenerateButtonState();
       if (workspaceRenderRaf) { cancelAnimationFrame(workspaceRenderRaf); workspaceRenderRaf = null; }
       if (currentSessionUser) {
         try {
