@@ -816,7 +816,7 @@
               </div>
             </div>
 
-            <!-- Batch Count Selector (x1..x4 UI selector — dispatches 1 VPS job per click) -->
+            <!-- Batch Count Selector (x1..x4 live batch execution for Image & Video) -->
             <div class="grid grid-cols-4 rounded-2xl bg-[#222225] p-1 mt-2">
               <button type="button" onclick="setBatchCount(1)" id="batch-1" class="h-8 rounded-xl text-xs font-medium bg-[#3e3e42] text-white transition">x1</button>
               <button type="button" onclick="setBatchCount(2)" id="batch-2" class="h-8 rounded-xl text-xs font-medium text-neutral-200 hover:text-white transition">x2</button>
@@ -1258,7 +1258,7 @@
 
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
-    const APP_VERSION = '2026.12.24.v7';
+    const APP_VERSION = '2026.12.26.v8';
     const refundingClipIds = new Set();
     let validityTickInterval = null;
     let isHandlingExpiryLogout = false;
@@ -2195,7 +2195,7 @@
       videoDuration: '8s',     // UI demo toggle: '4s' | '6s' | '8s' (server ALWAYS executes 8s)
       imageResolution: '2k',   // Live Google Flow Image toggle: '1k' | '2k'
       thinkingLevel: 'medium', // Live Google Flow Image toggle: 'low' | 'medium' | 'high'
-      batchCount: 1,           // UI demo toggle: 1..4 (server dispatches 1 real job per submit)
+      batchCount: 1,           // Live batch count: 1..4 (creates & runs N separate jobs + preview cards)
       enhanceEnabled: false,
       selectedModelName: '',
       selectedModelCost: 10,
@@ -3012,6 +3012,7 @@
     }
 
     function setBatchCount(n) {
+      n = Math.max(1, Math.min(4, parseInt(n, 10) || 1));
       state.batchCount = n;
       for (let i = 1; i <= 4; i++) {
         const btn = document.getElementById(`batch-${i}`);
@@ -3039,12 +3040,16 @@
       if (pillBatch) pillBatch.textContent = `x${state.batchCount}`;
       if (creditsLabel) {
         if (state.mode === 'image') {
-          creditsLabel.textContent = '0 credits';
-        } else {
-          const cost = Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
           creditsLabel.textContent = state.batchCount > 1
-            ? `${cost} credits (1 job)`
-            : `${cost} credits`;
+            ? `0 credits (${state.batchCount} images)`
+            : '0 credits';
+        } else {
+          const unitCost = Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
+          const count = Math.max(1, Math.min(4, Number(state.batchCount || 1)));
+          const totalCost = unitCost * count;
+          creditsLabel.textContent = count > 1
+            ? `${totalCost} credits (${count} × ${unitCost})`
+            : `${unitCost} credits`;
         }
       }
     }
@@ -3363,7 +3368,13 @@
     async function deleteProjectById(e, projId) {
       if (e) e.stopPropagation();
       if (!confirm('এই প্রজেক্টটি স্থায়ীভাবে ডিলিট করতে চান?')) return;
+      const proj = customerProjects.find(p => p.id === projId);
       await db.collection('flow_projects').doc(projId).delete();
+      if (proj && Array.isArray(proj.clips)) {
+        for (const c of proj.clips) {
+          if (isImageClip(c)) deleteFullImageBlob(c.id);
+        }
+      }
       if (activeProjectId === projId) switchView('home');
       showToast('Project deleted');
     }
@@ -3510,8 +3521,8 @@
             ? `<img src="${mediaUrl}" loading="lazy" alt="${escHtml(c.prompt)}" class="w-full h-full object-cover" />`
             : `<video src="${mediaUrl}" muted loop autoplay playsinline preload="metadata" class="w-full h-full object-cover"></video>`;
           const dlMenuHtml = isImg
-            ? `<button type="button" onclick="downloadClipMedia('${mediaUrl}', '${c.id}', 'png', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Download Image</span><span class="text-[10px] text-blue-300 font-semibold">PNG</span></button>
-               <button type="button" onclick="downloadClipMedia('${mediaUrl}', '${c.id}', 'jpg', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Compressed</span><span class="text-[10px] text-blue-300 font-semibold">JPG</span></button>`
+            ? `<button type="button" onclick="downloadClipById('${c.id}', 'png', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Download Image</span><span class="text-[10px] text-blue-300 font-semibold">PNG</span></button>
+               <button type="button" onclick="downloadClipById('${c.id}', 'jpg', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Compressed</span><span class="text-[10px] text-blue-300 font-semibold">JPG</span></button>`
             : `<button type="button" onclick="downloadClipMp4('${mediaUrl}', '${c.id}', '720p')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>720p HD</span><span class="text-[10px] text-blue-300 font-semibold">MP4</span></button>
                <button type="button" onclick="downloadClipMp4('${mediaUrl}', '${c.id}', '1080p')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>1080p FHD</span><span class="text-[10px] text-blue-300 font-semibold">MP4</span></button>
                <button type="button" onclick="downloadClipMp4('${mediaUrl}', '${c.id}', '4K')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>4K Ultra</span><span class="text-[10px] text-blue-300 font-semibold">4K</span></button>`;
@@ -3614,7 +3625,10 @@
             class="generating-card-box rounded-[24px] p-5 ${aspectCls} w-full flex flex-col justify-between transition-all">
             <div class="flex items-start justify-between gap-2 relative z-10">
               <span data-clip-progress="${escHtml(c.id)}" class="text-[22px] font-normal text-neutral-200 tracking-tight leading-none tabular-nums">${c.progress || 15}%</span>
-              <span class="px-2 py-0.5 rounded-full bg-black/40 border border-white/10 text-[10px] text-neutral-300">Server ${c.serverSlot || assignedSlotNumber}</span>
+              <div class="flex items-center gap-1.5">
+                ${Number(c.batchCount || 1) > 1 && Number(c.batchIndex || 0) > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/35 text-[9.5px] font-medium text-blue-200">${c.batchIndex}/${c.batchCount}</span>` : ''}
+                <span class="px-2 py-0.5 rounded-full bg-black/40 border border-white/10 text-[10px] text-neutral-300">Server ${c.serverSlot || assignedSlotNumber}</span>
+              </div>
             </div>
             <div class="flex items-end justify-between gap-2 relative z-10">
               <div class="flex items-center gap-2 min-w-0">
@@ -3713,21 +3727,31 @@
 
     async function toggleCardLike(clipId) {
       if (!activeProjectId) return;
-      const proj = customerProjects.find(p => p.id === activeProjectId);
-      if (!proj) return;
-      const clips = (proj.clips || []).map(c => c.id === clipId ? { ...c, liked: !c.liked } : c);
-      await db.collection('flow_projects').doc(activeProjectId).update({ clips });
-      if (activeEditorClipId === clipId) syncEditorFavIcon(clips.find(c => c.id === clipId)?.liked);
+      const projId = activeProjectId;
+      await withProjectWriteLock(projId, async () => {
+        const snap = await db.collection('flow_projects').doc(projId).get();
+        if (!snap.exists) return;
+        const clips = (snap.data().clips || []).map(c => c.id === clipId ? { ...c, liked: !c.liked } : c);
+        await db.collection('flow_projects').doc(projId).update({ clips });
+        if (activeEditorClipId === clipId) syncEditorFavIcon(clips.find(c => c.id === clipId)?.liked);
+      });
     }
 
     async function deleteClipById(clipId) {
       if (!activeProjectId) return;
-      if (!confirm('এই ভিডিও ক্লিপটি ডিলিট করতে চান?')) return;
       const proj = customerProjects.find(p => p.id === activeProjectId);
-      if (!proj) return;
-      const clips = (proj.clips || []).filter(c => c.id !== clipId);
-      await db.collection('flow_projects').doc(activeProjectId).update({ clips, updatedAtMs: Date.now() });
-      showToast('Clip deleted');
+      const target = proj && (proj.clips || []).find(c => c.id === clipId);
+      const msg = isImageClip(target) ? 'এই ইমেজটি ডিলিট করতে চান?' : 'এই ভিডিও ক্লিপটি ডিলিট করতে চান?';
+      if (!confirm(msg)) return;
+      const projId = activeProjectId;
+      await withProjectWriteLock(projId, async () => {
+        const snap = await db.collection('flow_projects').doc(projId).get();
+        if (!snap.exists) return;
+        const clips = (snap.data().clips || []).filter(c => c.id !== clipId);
+        await db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() });
+      });
+      await deleteFullImageBlob(clipId);
+      showToast(isImageClip(target) ? 'Image deleted' : 'Clip deleted');
     }
 
     function reuseClipPrompt(clipId) {
@@ -3873,6 +3897,219 @@
       renderPromptAttachments();
     }
 
+    /* ================= INDEXEDDB FULL-RES IMAGE CACHE & PROJECT WRITE MUTEX ================= */
+    const MEDIA_IDB_NAME = 'flow_ultra_media_v1';
+    const MEDIA_IDB_STORE = 'images';
+    const projectWriteQueues = new Map();
+    const localBlobUrlCache = new Map();
+
+    function withProjectWriteLock(projId, taskFn) {
+      const prev = projectWriteQueues.get(projId) || Promise.resolve();
+      const next = prev.then(() => taskFn(), () => taskFn());
+      projectWriteQueues.set(projId, next.catch(() => {}));
+      return next;
+    }
+
+    function openMediaIdb() {
+      return new Promise((resolve, reject) => {
+        if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
+        const req = indexedDB.open(MEDIA_IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const idb = req.result;
+          if (!idb.objectStoreNames.contains(MEDIA_IDB_STORE)) {
+            idb.createObjectStore(MEDIA_IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('IDB open error'));
+      });
+    }
+
+    async function saveFullImageBlob(clipId, blob) {
+      try {
+        if (!clipId || !blob) return false;
+        const idb = await openMediaIdb();
+        await new Promise((resolve, reject) => {
+          const tx = idb.transaction(MEDIA_IDB_STORE, 'readwrite');
+          tx.objectStore(MEDIA_IDB_STORE).put(blob, clipId);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+        try { idb.close(); } catch (e) {}
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function getFullImageBlob(clipId) {
+      try {
+        if (!clipId) return null;
+        const idb = await openMediaIdb();
+        const blob = await new Promise((resolve, reject) => {
+          const tx = idb.transaction(MEDIA_IDB_STORE, 'readonly');
+          const r = tx.objectStore(MEDIA_IDB_STORE).get(clipId);
+          r.onsuccess = () => resolve(r.result || null);
+          r.onerror = () => reject(r.error);
+        });
+        try { idb.close(); } catch (e) {}
+        return blob;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function deleteFullImageBlob(clipId) {
+      try {
+        const u = localBlobUrlCache.get(clipId);
+        if (u) { try { URL.revokeObjectURL(u); } catch (e) {} localBlobUrlCache.delete(clipId); }
+        const idb = await openMediaIdb();
+        await new Promise((resolve) => {
+          const tx = idb.transaction(MEDIA_IDB_STORE, 'readwrite');
+          tx.objectStore(MEDIA_IDB_STORE).delete(clipId);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        });
+        try { idb.close(); } catch (e) {}
+      } catch (e) {}
+    }
+
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onloadend = () => resolve(String(fr.result || ''));
+        fr.onerror = () => reject(fr.error || new Error('FileReader error'));
+        fr.readAsDataURL(blob);
+      });
+    }
+
+    async function compressBlobForProjectCard(blob, maxDim = 720, quality = 0.78) {
+      const objUrl = URL.createObjectURL(blob);
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = () => reject(new Error('Image decode failed'));
+          im.src = objUrl;
+        });
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const cw = Math.max(1, Math.round((img.width || maxDim) * scale));
+        const ch = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, cw, ch);
+        let dataUrl = '';
+        try {
+          dataUrl = canvas.toDataURL('image/webp', quality);
+          if (!dataUrl.startsWith('data:image/webp')) throw new Error('webp unsupported');
+        } catch (e) {
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        return dataUrl;
+      } finally {
+        try { URL.revokeObjectURL(objUrl); } catch (e) {}
+      }
+    }
+
+    async function convertBlobToFormat(blob, targetExt = 'png') {
+      const clean = String(targetExt || 'png').toLowerCase();
+      const mime = clean === 'jpg' || clean === 'jpeg' ? 'image/jpeg' : 'image/png';
+      if (blob.type === mime) return blob;
+      const objUrl = URL.createObjectURL(blob);
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = () => reject(new Error('Convert decode failed'));
+          im.src = objUrl;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width || 1024;
+        canvas.height = img.naturalHeight || img.height || 1024;
+        const ctx = canvas.getContext('2d');
+        if (mime === 'image/jpeg') {
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const outBlob = await new Promise((resolve) => canvas.toBlob(resolve, mime, mime === 'image/jpeg' ? 0.92 : 1.0));
+        return outBlob || blob;
+      } finally {
+        try { URL.revokeObjectURL(objUrl); } catch (e) {}
+      }
+    }
+
+    async function ackServerImageDelete(workerBase, jobId) {
+      if (!workerBase || !jobId) return false;
+      try {
+        const r = await fetchWithTimeout(`${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}/ack`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deleteFile: true, receivedAt: Date.now() })
+        }, 8000);
+        return Boolean(r && r.ok);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function downloadClipById(clipId, extOrRes, mediaType = 'video') {
+      document.querySelectorAll('.dl-res-menu').forEach(m => m.classList.add('hidden'));
+      const proj = customerProjects.find(p => p.id === activeProjectId);
+      const clip = proj && (proj.clips || []).find(c => c.id === clipId);
+      if (!clip) return;
+      const url = getClipMediaUrl(clip);
+      if (mediaType !== 'image' && !isImageClip(clip)) {
+        downloadClipMp4(url, clipId, extOrRes || '720p');
+        return;
+      }
+      const cleanExt = String(extOrRes || 'png').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
+      const fileName = `GoogleFlow_${clipId}.${cleanExt}`;
+      showToast(`Preparing full-quality ${cleanExt.toUpperCase()} download...`);
+
+      // 1. Prefer full-res image blob stored locally in IndexedDB (survives server auto-delete!)
+      let srcBlob = await getFullImageBlob(clipId);
+      if (!srcBlob && url && url.startsWith('data:image/')) {
+        try { srcBlob = await (await fetch(url)).blob(); } catch (e) {}
+      }
+      if (srcBlob) {
+        try {
+          const outBlob = await convertBlobToFormat(srcBlob, cleanExt);
+          const dlObjUrl = URL.createObjectURL(outBlob);
+          const a = document.createElement('a');
+          a.href = dlObjUrl;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => { try { URL.revokeObjectURL(dlObjUrl); } catch (e) {} }, 5000);
+          showToast(`${cleanExt.toUpperCase()} image downloaded!`);
+          return;
+        } catch (e) {}
+      }
+      if (url) {
+        downloadClipMedia(url, clipId, cleanExt, 'image');
+      } else {
+        showToast('Image file no longer available');
+      }
+    }
+
+    async function hydrateFullResImageIfPresent(clipId, imgEl) {
+      if (!clipId || !imgEl) return;
+      let objUrl = localBlobUrlCache.get(clipId) || '';
+      if (!objUrl) {
+        const blob = await getFullImageBlob(clipId);
+        if (!blob) return;
+        objUrl = URL.createObjectURL(blob);
+        localBlobUrlCache.set(clipId, objUrl);
+      }
+      if (objUrl && imgEl.isConnected && imgEl.src !== objUrl) {
+        imgEl.src = objUrl;
+      }
+    }
+
     /* ================= GENERATION & VPS WORKER (Live Image + Video Modes) ================= */
     async function handleGenerate() {
       if (!currentSessionUser || !activeProjectId) return;
@@ -3899,11 +4136,14 @@
       closeFlowSettings();
 
       const isImgModeEarly = state.mode === 'image';
+      const batchCount = Math.max(1, Math.min(4, Number(state.batchCount || 1)));
       const modelName = isImgModeEarly
         ? (state.selectedImageModelName || 'Nano Banana 3')
         : (state.selectedVideoModelName || state.selectedModelName || currentSessionUser.assignedModel || 'Veo 3.1 Fast');
-      const cost = isImgModeEarly ? 0 : Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
+      const unitCost = isImgModeEarly ? 0 : Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
+      const totalCost = unitCost * batchCount;
       const genBtn = document.getElementById('btn-submit-gen');
+      const targetProjId = activeProjectId;
       isGeneratingSubmit = true;
       if (genBtn) genBtn.disabled = true;
 
@@ -3912,7 +4152,7 @@
         [freshUserSnap, freshProjSnap] = await withTimeout(
           Promise.all([
             db.collection('users').doc(currentSessionUser.id).get(),
-            db.collection('flow_projects').doc(activeProjectId).get()
+            db.collection('flow_projects').doc(targetProjId).get()
           ]),
           10000,
           'ব্যালেন্স যাচাই'
@@ -3949,10 +4189,10 @@
         return;
       }
       const currentCredits = Number(freshUser.credits ?? 0);
-      if (cost > 0 && currentCredits < cost) {
+      if (totalCost > 0 && currentCredits < totalCost) {
         isGeneratingSubmit = false;
         if (genBtn) genBtn.disabled = false;
-        showToast(`Insufficient credits! (${currentCredits.toLocaleString()} Cr available, need ${cost} Cr)`);
+        showToast(`Insufficient credits! (${currentCredits.toLocaleString()} Cr available, need ${totalCost} Cr for x${batchCount})`);
         return;
       }
       if (!freshProjSnap.exists) {
@@ -3970,51 +4210,61 @@
       const resolvedRatio = isImgMode
         ? (state.aspectRatio || '16:9')
         : (state.aspectRatio === '9:16' ? '9:16' : '16:9');
-      const clipId = 'clip_' + Date.now();
-      const newClip = {
-        id: clipId,
-        prompt,
-        refImage: thumbPreview,
-        ratio: resolvedRatio,
-        displayRatio: state.aspectRatio,
-        model: modelName,
-        mode: isImgMode ? 'image' : 'video',
-        mediaType: isImgMode ? 'image' : 'video',
-        resolution: isImgMode ? (state.imageResolution || '2k') : state.videoResolution,
-        imageResolution: isImgMode ? (state.imageResolution || '2k') : '',
-        thinkingLevel: isImgMode ? (state.thinkingLevel || 'medium') : '',
-        duration: isImgMode ? '' : state.videoDuration,
-        batchCount: state.batchCount,
-        serverMode: isImgMode ? 'image' : 'video',
-        serverResolution: isImgMode ? (state.imageResolution || '2k') : '720p',
-        serverDuration: isImgMode ? '' : '8s',
-        cost,
-        refunded: false,
-        liked: false,
-        serverSlot: assignedSlotNumber,
-        status: 'processing',
-        progress: 15,
-        videoUrl: '',
-        imageUrl: ''
-      };
+      const baseTs = Date.now();
+      const batchId = `batch_${baseTs}`;
 
-      const freshClips = Array.isArray(freshProjSnap.data().clips) ? freshProjSnap.data().clips : [];
-      const updatedClips = [newClip, ...freshClips];
+      const newClipsBatch = [];
+      for (let idx = 0; idx < batchCount; idx++) {
+        const clipId = batchCount === 1 ? `clip_${baseTs}` : `clip_${baseTs}_${idx + 1}`;
+        newClipsBatch.push({
+          id: clipId,
+          batchId,
+          batchIndex: idx + 1,
+          batchCount,
+          prompt,
+          refImage: thumbPreview,
+          ratio: resolvedRatio,
+          displayRatio: state.aspectRatio,
+          model: modelName,
+          mode: isImgMode ? 'image' : 'video',
+          mediaType: isImgMode ? 'image' : 'video',
+          resolution: isImgMode ? (state.imageResolution || '2k') : state.videoResolution,
+          imageResolution: isImgMode ? (state.imageResolution || '2k') : '',
+          thinkingLevel: isImgMode ? (state.thinkingLevel || 'medium') : '',
+          duration: isImgMode ? '' : state.videoDuration,
+          serverMode: isImgMode ? 'image' : 'video',
+          serverResolution: isImgMode ? (state.imageResolution || '2k') : '720p',
+          serverDuration: isImgMode ? '' : '8s',
+          cost: unitCost,
+          refunded: false,
+          liked: false,
+          serverSlot: assignedSlotNumber,
+          status: 'processing',
+          progress: 12,
+          videoUrl: '',
+          imageUrl: ''
+        });
+      }
 
       try {
-        // Image mode uses 0 credits (Google Flow default) — only deduct/rollback when cost > 0 (Video mode).
+        // Deduct total batch credits atomically for Video mode; Image mode stays 0 credits (free).
         const userRef = db.collection('users').doc(currentSessionUser.id);
-        if (cost > 0) {
-          await withTimeout(userRef.update({ credits: firebase.firestore.FieldValue.increment(-cost) }), 10000, 'ক্রেডিট কাটা');
+        if (totalCost > 0) {
+          await withTimeout(userRef.update({ credits: firebase.firestore.FieldValue.increment(-totalCost) }), 10000, 'ক্রেডিট কাটা');
         }
         try {
-          await withTimeout(db.collection('flow_projects').doc(activeProjectId).update({
-            clips: updatedClips,
-            updatedAtMs: Date.now()
-          }), 10000, 'জেনারেশন সাবমিট');
+          await withProjectWriteLock(targetProjId, async () => {
+            const latestSnap = await withTimeout(db.collection('flow_projects').doc(targetProjId).get(), 10000, 'প্রজেক্ট রিফ্রেশ');
+            const latestClips = (latestSnap.exists && Array.isArray(latestSnap.data().clips)) ? latestSnap.data().clips : [];
+            const updatedClips = [...newClipsBatch, ...latestClips];
+            await withTimeout(db.collection('flow_projects').doc(targetProjId).update({
+              clips: updatedClips,
+              updatedAtMs: Date.now()
+            }), 10000, 'জেনারেশন সাবমিট');
+          });
         } catch (projErr) {
-          if (cost > 0) {
-            await userRef.update({ credits: firebase.firestore.FieldValue.increment(cost) }).catch(() => {});
+          if (totalCost > 0) {
+            await userRef.update({ credits: firebase.firestore.FieldValue.increment(totalCost) }).catch(() => {});
           }
           throw projErr;
         }
@@ -4031,79 +4281,114 @@
       isGeneratingSubmit = false;
       if (genBtn) genBtn.disabled = false;
 
-      db.collection('video_jobs').doc(clipId).set({
-        clipId,
-        projectId: activeProjectId,
-        userId: currentSessionUser.id,
-        userEmail: currentSessionUser.email,
-        prompt,
-        hasRefImage: Boolean(fullFramePayload),
-        model: modelName,
-        ratio: newClip.ratio,
-        mode: isImgMode ? 'image' : 'video',
-        resolution: isImgMode ? `IMG ${state.imageResolution || '2k'}` : '720p',
-        duration: isImgMode ? '' : '8s',
-        requestedMode: state.mode,
-        requestedResolution: state.videoResolution,
-        requestedDuration: state.videoDuration,
-        requestedBatch: state.batchCount,
-        cost,
-        refunded: false,
-        serverSlot: assignedSlotNumber,
-        status: 'processing',
-        createdAt: Date.now()
-      }).catch(() => {});
+      // Record each job for Admin dashboard visibility
+      newClipsBatch.forEach((nc) => {
+        inFlightDispatches.add(nc.id);
+        db.collection('video_jobs').doc(nc.id).set({
+          clipId: nc.id,
+          batchId,
+          batchIndex: nc.batchIndex,
+          batchCount,
+          projectId: targetProjId,
+          userId: currentSessionUser.id,
+          userEmail: currentSessionUser.email,
+          prompt,
+          hasRefImage: Boolean(fullFramePayload),
+          model: modelName,
+          ratio: nc.ratio,
+          mode: isImgMode ? 'image' : 'video',
+          resolution: isImgMode ? `IMG ${state.imageResolution || '2k'}` : '720p',
+          duration: isImgMode ? '' : '8s',
+          requestedMode: state.mode,
+          requestedResolution: state.videoResolution,
+          requestedDuration: state.videoDuration,
+          requestedBatch: batchCount,
+          cost: unitCost,
+          refunded: false,
+          serverSlot: assignedSlotNumber,
+          status: 'processing',
+          createdAt: Date.now()
+        }).catch(() => {});
+      });
 
+      const qtyLabel = batchCount > 1 ? ` (x${batchCount})` : '';
       showToast(isImgMode
         ? (fullFramePayload
-            ? `Uploading reference & generating image on Server ${assignedSlotNumber}...`
-            : `Generating image on Server ${assignedSlotNumber} (${resolvedRatio})...`)
+            ? `Uploading reference & generating image${qtyLabel} on Server ${assignedSlotNumber}...`
+            : `Generating image${qtyLabel} on Server ${assignedSlotNumber} (${resolvedRatio})...`)
         : (fullFramePayload
-            ? `Uploading frame & prompt to Server ${assignedSlotNumber}...`
-            : `Generating on Server ${assignedSlotNumber} (Video • 720p • 8s)...`));
+            ? `Uploading frame & generating video${qtyLabel} on Server ${assignedSlotNumber}...`
+            : `Generating video${qtyLabel} on Server ${assignedSlotNumber} (720p • 8s)...`));
 
-      inFlightDispatches.add(clipId);
       const workerBase = normalizeWorkerUrl(assignedStreamUrl);
-      dispatchToVpsWorker(workerBase, activeProjectId, newClip, fullFramePayload);
+      // Stagger dispatch slightly so server slot counters balance cleanly across active browsers
+      (async () => {
+        for (let i = 0; i < newClipsBatch.length; i++) {
+          const nc = newClipsBatch[i];
+          dispatchToVpsWorker(workerBase, targetProjId, nc, fullFramePayload);
+          if (i < newClipsBatch.length - 1) {
+            await new Promise(r => setTimeout(r, 380));
+          }
+        }
+      })();
     }
 
     async function dispatchToVpsWorker(workerBase, projId, clip, fullFramePayload = '') {
       inFlightDispatches.add(clip.id);
-      try {
-        const isImgJob = clip.mode === 'image' || clip.mediaType === 'image';
-        const res = await fetchWithTimeout(`${workerBase}/api/v1/jobs`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            customerId: currentSessionUser.id,
-            customerEmail: currentSessionUser.email || '',
-            projectId: projId,
-            clipId: clip.id,
-            serverSlot: clip.serverSlot || assignedSlotNumber,
-            prompt: String(clip.prompt || '').replace(/\s+/g, ' ').trim(),
-            refImage: fullFramePayload || '',
-            aspectRatio: clip.ratio || '16:9',
-            model: clip.model || 'Veo 3.1 Fast',
-            mode: isImgJob ? 'image' : 'video',
-            mediaType: isImgJob ? 'image' : 'video',
-            resolution: isImgJob ? (clip.imageResolution || state.imageResolution || '2k') : '720p',
-            imageResolution: isImgJob ? (clip.imageResolution || state.imageResolution || '2k') : '',
-            thinkingLevel: isImgJob ? (clip.thinkingLevel || state.thinkingLevel || 'medium') : '',
-            duration: isImgJob ? '' : '8s'
-          })
-        }, fullFramePayload ? 25000 : 15000);
-        const data = await res.json();
-        inFlightDispatches.delete(clip.id);
-        if (!res.ok || !data.jobId) {
-          throw new Error(data.error || `VPS Worker HTTP ${res.status}`);
+      const isImgJob = clip.mode === 'image' || clip.mediaType === 'image';
+      const payload = JSON.stringify({
+        customerId: (currentSessionUser && currentSessionUser.id) || '',
+        customerEmail: (currentSessionUser && currentSessionUser.email) || '',
+        projectId: projId,
+        clipId: clip.id,
+        batchId: clip.batchId || '',
+        batchIndex: Number(clip.batchIndex || 1),
+        batchCount: Number(clip.batchCount || 1),
+        serverSlot: clip.serverSlot || assignedSlotNumber,
+        prompt: String(clip.prompt || '').replace(/\s+/g, ' ').trim(),
+        refImage: fullFramePayload || '',
+        aspectRatio: clip.ratio || '16:9',
+        model: clip.model || (isImgJob ? 'Nano Banana 3' : 'Veo 3.1 Fast'),
+        mode: isImgJob ? 'image' : 'video',
+        mediaType: isImgJob ? 'image' : 'video',
+        resolution: isImgJob ? (clip.imageResolution || state.imageResolution || '2k') : '720p',
+        imageResolution: isImgJob ? (clip.imageResolution || state.imageResolution || '2k') : '',
+        thinkingLevel: isImgJob ? (clip.thinkingLevel || state.thinkingLevel || 'medium') : '',
+        duration: isImgJob ? '' : '8s'
+      });
+
+      const maxSlotWaitRetries = 12; // Wait up to ~2 minutes if browser slots are temporarily full during x3/x4
+      for (let attempt = 0; attempt <= maxSlotWaitRetries; attempt++) {
+        try {
+          const res = await fetchWithTimeout(`${workerBase}/api/v1/jobs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload
+          }, fullFramePayload ? 25000 : 15000);
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 503 && attempt < maxSlotWaitRetries) {
+            await new Promise(r => setTimeout(r, 10000));
+            if (!currentSessionUser) { inFlightDispatches.delete(clip.id); return; }
+            continue;
+          }
+          inFlightDispatches.delete(clip.id);
+          if (!res.ok || !data.jobId) {
+            throw new Error(data.error || `VPS Worker HTTP ${res.status}`);
+          }
+          startJobPolling(workerBase, projId, clip.id, data.jobId);
+          return;
+        } catch (err) {
+          if (attempt < 1 && /abort|timeout|fetch/i.test(String(err?.name || '') + ' ' + String(err?.message || ''))) {
+            await new Promise(r => setTimeout(r, 3000));
+            continue;
+          }
+          inFlightDispatches.delete(clip.id);
+          const errMsg = err?.name === 'AbortError'
+            ? 'VPS worker request timed out (server busy)'
+            : (err.message || String(err));
+          await failProjectClip(projId, clip.id, errMsg);
+          return;
         }
-        startJobPolling(workerBase, projId, clip.id, data.jobId);
-      } catch (err) {
-        inFlightDispatches.delete(clip.id);
-        const errMsg = err?.name === 'AbortError'
-          ? 'VPS worker request timed out (server busy)'
-          : (err.message || String(err));
-        await failProjectClip(projId, clip.id, errMsg);
       }
     }
 
@@ -4140,11 +4425,11 @@
           const st = await sr.json();
           consecutivePollErrors = 0;
 
-          const returnedUrl = st.imageUrl || st.mediaUrl || st.videoUrl || '';
-          const isImgResult = st.mediaType === 'image' || st.mode === 'image' || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(String(returnedUrl));
+          const returnedUrl = st.imageUrl || st.mediaUrl || st.videoUrl || st.imageDataUrl || '';
+          const isImgResult = st.mediaType === 'image' || st.mode === 'image' || Boolean(st.imageDataUrl) || /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(String(returnedUrl));
           if (st.status === 'completed' && returnedUrl) {
             stopPoll();
-            await finalizeProjectClip(projId, clipId, returnedUrl, isImgResult ? 'image' : 'video');
+            await finalizeProjectClip(projId, clipId, returnedUrl, isImgResult ? 'image' : 'video', jobId, workerBase, st.imageDataUrl || '');
             return;
           } else if (st.status === 'failed') {
             stopPoll();
@@ -4182,12 +4467,14 @@
       const progEl = document.querySelector(`[data-clip-progress="${clipId}"]`);
       if (progEl) progEl.textContent = `${safeProg}%`;
 
-      // Throttle Firestore writes heavily (only on >=25% jump OR >=18s elapsed)
+      // Throttle PocketBase writes & serialize via mutex so x4 parallel clips never overwrite each other
       const nowMs = Date.now();
-      const prev = lastProgressSyncMap.get(clipId) || { progress: 15, at: 0 };
+      const prev = lastProgressSyncMap.get(clipId) || { progress: 12, at: 0 };
       if ((safeProg - prev.progress) >= 25 || (nowMs - prev.at) >= 18000) {
         lastProgressSyncMap.set(clipId, { progress: safeProg, at: nowMs });
-        db.collection('flow_projects').doc(projId).get().then(snap => {
+        withProjectWriteLock(projId, async () => {
+          if (!activePollTimers.has(clipId)) return;
+          const snap = await db.collection('flow_projects').doc(projId).get();
           if (!snap.exists || !activePollTimers.has(clipId)) return;
           const serverClips = Array.isArray(snap.data().clips) ? snap.data().clips : [];
           let changed = false;
@@ -4198,26 +4485,91 @@
             }
             return c;
           });
-          if (changed) db.collection('flow_projects').doc(projId).update({ clips: merged }).catch(() => {});
+          if (changed) await db.collection('flow_projects').doc(projId).update({ clips: merged });
         }).catch(() => {});
       }
     }
 
-    async function finalizeProjectClip(projId, clipId, mediaUrl, mediaType = 'video') {
+    async function finalizeProjectClip(projId, clipId, mediaUrl, mediaType = 'video', jobId = '', workerBase = '', inlineDataUrl = '') {
+      let savedUrlToStore = mediaUrl;
+      let canAckServerDelete = false;
+      let finalIsImg = mediaType === 'image';
+
       try {
-        const projDoc = await withTimeout(db.collection('flow_projects').doc(projId).get(), 10000, 'প্রজেক্ট লোড');
-        if (!projDoc.exists) return;
-        const existingClip = (projDoc.data().clips || []).find(c => c.id === clipId);
-        const finalIsImg = mediaType === 'image' || (existingClip && existingClip.mode === 'image');
-        const clips = (projDoc.data().clips || []).map(c => {
-          if (c.id !== clipId) return c;
-          return finalIsImg
-            ? { ...c, status: 'completed', progress: 100, mediaType: 'image', imageUrl: mediaUrl, videoUrl: '' }
-            : { ...c, status: 'completed', progress: 100, mediaType: 'video', videoUrl: mediaUrl };
-        });
-        await withTimeout(db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() }), 12000, finalIsImg ? 'ইমেজ সেভ' : 'ভিডিও সেভ');
+        // For generated images: pull full-res into browser IndexedDB, store crisp compact preview in project doc,
+        // then ACK the VPS worker so the server deletes the file immediately to save disk space!
+        if (finalIsImg) {
+          let fetchedBlob = null;
+          const fetchTarget = (inlineDataUrl && inlineDataUrl.startsWith('data:image/')) ? inlineDataUrl : mediaUrl;
+          for (let t = 0; t < 3 && !fetchedBlob; t++) {
+            try {
+              const r = await fetchWithTimeout(fetchTarget, { cache: 'no-store' }, 20000);
+              if (r.ok) {
+                const b = await r.blob();
+                if (b && b.size > 1000 && (!b.type || b.type.startsWith('image/'))) fetchedBlob = b;
+              }
+            } catch (e) {}
+            if (!fetchedBlob && t < 2) await new Promise(res => setTimeout(res, 900));
+          }
+          if (fetchedBlob) {
+            await saveFullImageBlob(clipId, fetchedBlob);
+            try {
+              let previewData = await compressBlobForProjectCard(fetchedBlob, 720, 0.78);
+              if (previewData.length > 90000) {
+                previewData = await compressBlobForProjectCard(fetchedBlob, 560, 0.68);
+              }
+              savedUrlToStore = previewData;
+              canAckServerDelete = Boolean(workerBase && jobId && !mediaUrl.startsWith('data:'));
+            } catch (cmpErr) {
+              if (fetchedBlob.size <= 75000) {
+                savedUrlToStore = await blobToDataUrl(fetchedBlob);
+                canAckServerDelete = Boolean(workerBase && jobId && !mediaUrl.startsWith('data:'));
+              }
+            }
+          }
+        }
+
+        const saveIntoProject = async (urlVal) => {
+          await withProjectWriteLock(projId, async () => {
+            const projDoc = await withTimeout(db.collection('flow_projects').doc(projId).get(), 10000, 'প্রজেক্ট লোড');
+            if (!projDoc.exists) return;
+            const existingClip = (projDoc.data().clips || []).find(c => c.id === clipId);
+            finalIsImg = finalIsImg || Boolean(existingClip && existingClip.mode === 'image');
+            const clips = (projDoc.data().clips || []).map(c => {
+              if (c.id !== clipId) return c;
+              return finalIsImg
+                ? { ...c, status: 'completed', progress: 100, mediaType: 'image', imageUrl: urlVal, videoUrl: '', serverDeleted: canAckServerDelete }
+                : { ...c, status: 'completed', progress: 100, mediaType: 'video', videoUrl: urlVal };
+            });
+            await withTimeout(db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() }), 12000, finalIsImg ? 'ইমেজ সেভ' : 'ভিডিও সেভ');
+          });
+        };
+
+        try {
+          await saveIntoProject(savedUrlToStore);
+        } catch (saveErr) {
+          // If PocketBase rejected preview size, fall back once to ultra-compact 420px preview
+          if (finalIsImg && savedUrlToStore.startsWith('data:image/')) {
+            const b = await getFullImageBlob(clipId);
+            if (b) {
+              const tiny = await compressBlobForProjectCard(b, 420, 0.58);
+              await saveIntoProject(tiny);
+            } else {
+              canAckServerDelete = false;
+              await saveIntoProject(mediaUrl);
+            }
+          } else {
+            throw saveErr;
+          }
+        }
+
+        // Only delete the VPS image file AFTER the customer's project record is safely saved!
+        if (finalIsImg && canAckServerDelete) {
+          ackServerImageDelete(workerBase, jobId || clipId);
+        }
+
         db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
-        showToast(finalIsImg ? 'Image ready! Click card to preview or download.' : 'Video ready! Click card to preview or download.');
+        showToast(finalIsImg ? 'Image ready! Saved to project & cleared from server.' : 'Video ready! Click card to preview or download.');
       } catch (err) {
         console.error('finalizeProjectClip error:', err);
         showToast('Media completed, reload to refresh list');
@@ -4231,8 +4583,9 @@
       let refundedCredits = 0;
 
       try {
-        const projSnap = await withTimeout(projRef.get(), 10000, 'প্রজেক্ট যাচাই');
-        if (projSnap.exists) {
+        await withProjectWriteLock(projId, async () => {
+          const projSnap = await withTimeout(projRef.get(), 10000, 'প্রজেক্ট যাচাই');
+          if (!projSnap.exists) return;
           const pData = projSnap.data() || {};
           const clips = Array.isArray(pData.clips) ? pData.clips : [];
           const targetClip = clips.find(c => c.id === clipId);
@@ -4251,7 +4604,6 @@
                 }), 10000, 'ক্রেডিট রিফান্ড');
                 refundedCredits = amountToRefund;
               } catch (refErr) {
-                // Roll back refunded flag if credit PATCH failed so retry can refund
                 const rbClips = updatedClips.map(c =>
                   c.id === clipId ? { ...c, refunded: false } : c
                 );
@@ -4260,7 +4612,7 @@
               }
             }
           }
-        }
+        });
       } catch (txErr) {
         console.error('Refund error:', txErr);
       } finally {
@@ -4333,6 +4685,7 @@
         if (timelineWrap) timelineWrap.classList.add('hidden');
         stage.innerHTML = `<img id="editor-image-el" src="${mediaUrl}" alt="${escHtml(clip.prompt)}" class="max-h-[70vh] max-w-full w-auto h-auto object-contain bg-black rounded-xl" />`;
         document.getElementById('video-editor-modal').classList.remove('hidden');
+        hydrateFullResImageIfPresent(clip.id, document.getElementById('editor-image-el'));
         return;
       }
 
@@ -4420,12 +4773,12 @@
 
     function downloadActiveEditorItem() {
       const clip = getActiveEditorClip();
-      const mediaUrl = getClipMediaUrl(clip);
-      if (!clip || !mediaUrl) return;
+      if (!clip) return;
       if (isImageClip(clip)) {
-        downloadClipMedia(mediaUrl, clip.id, 'png', 'image');
+        downloadClipById(clip.id, 'png', 'image');
       } else {
-        downloadClipMp4(mediaUrl, clip.id, clip.resolution || '720p');
+        const mediaUrl = getClipMediaUrl(clip);
+        if (mediaUrl) downloadClipMp4(mediaUrl, clip.id, clip.resolution || '720p');
       }
     }
 
