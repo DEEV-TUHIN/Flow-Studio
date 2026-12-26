@@ -1258,7 +1258,7 @@
 
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
-    const APP_VERSION = '2026.12.26.v9';
+    const APP_VERSION = '2026.12.26.v10';
     const refundingClipIds = new Set();
     let validityTickInterval = null;
     let isHandlingExpiryLogout = false;
@@ -4502,7 +4502,7 @@
 
       const scheduleNext = () => {
         if (stopped || !activePollTimers.has(jobId)) return;
-        const delayMs = document.hidden ? 12000 : 6000;
+        const delayMs = document.hidden ? 10000 : 3500;
         const nextTid = setTimeout(pollOnce, delayMs);
         activePollTimers.set(jobId, nextTid);
       };
@@ -4545,14 +4545,25 @@
             }
           }
 
-          // Progressively finalize every newly completed output card immediately!
-          for (let i = 0; i < outputs.length && i < clipIds.length; i++) {
+          // Progressively finalize every newly completed output card immediately (matched by output.index for reload safety!)
+          const usedOutputKeys = new Set();
+          for (let i = 0; i < clipIds.length; i++) {
             if (doneIndices.has(i)) continue;
-            const out = outputs[i] || {};
-            const targetUrl = out.imageUrl || out.mediaUrl || out.videoUrl || out.url || '';
+            const wantIdx = Number(batchIndices[i] || (i + 1));
+            let matchedOut = outputs.find(o => o && Number(o.index || 0) === wantIdx);
+            if (!matchedOut && outputs.length === clipIds.length && outputs[i]) {
+              matchedOut = outputs[i];
+            } else if (!matchedOut && outputs.length > 0 && outputs.every(o => !o || !Number(o.index || 0))) {
+              matchedOut = outputs[i];
+            }
+            if (!matchedOut) continue;
+            const outKey = `${Number(matchedOut.index || i + 1)}:${matchedOut.imageUrl || matchedOut.videoUrl || matchedOut.url || ''}`;
+            if (usedOutputKeys.has(outKey)) continue;
+            const targetUrl = matchedOut.imageUrl || matchedOut.mediaUrl || matchedOut.videoUrl || matchedOut.url || '';
             if (!targetUrl) continue;
-            const outIdx = Number(out.index || batchIndices[i] || (i + 1));
-            const outIsImg = out.mediaType === 'image' || st.mode === 'image' || /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(String(targetUrl));
+            usedOutputKeys.add(outKey);
+            const outIdx = Number(matchedOut.index || wantIdx);
+            const outIsImg = matchedOut.mediaType === 'image' || st.mode === 'image' || /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(String(targetUrl));
             doneIndices.add(i);
             await finalizeProjectClip(projId, clipIds[i], targetUrl, outIsImg ? 'image' : 'video', jobId, workerBase, '', outIdx);
           }
@@ -4593,7 +4604,7 @@
         scheduleNext();
       };
 
-      const initTid = setTimeout(pollOnce, 4500);
+      const initTid = setTimeout(pollOnce, 3500);
       activePollTimers.set(jobId, initTid);
     }
 
