@@ -1258,7 +1258,8 @@
 
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
-    const APP_VERSION = '2026.12.28.v15';
+    const DEFAULT_SERVER_VIDEO_MODEL = 'Veo 3.1 - Lite [Lower Priority]';
+    const APP_VERSION = '2026.12.28.v16';
     const refundingClipIds = new Set();
     const chargingClipIds = new Set();
     let validityTickInterval = null;
@@ -4904,6 +4905,7 @@
           thinkingLevel: resolvedThink,
           duration: resolvedDur,
           serverMode: isImgMode ? 'image' : 'video',
+          serverModel: isImgMode ? modelName : DEFAULT_SERVER_VIDEO_MODEL,
           serverResolution: resolvedRes,
           serverDuration: resolvedDur,
           cost: unitCost,
@@ -4967,6 +4969,7 @@
           refCount,
           videoSubMode: resolvedSubMode,
           model: modelName,
+          serverModel: isImgMode ? modelName : DEFAULT_SERVER_VIDEO_MODEL,
           ratio: nc.ratio,
           mode: isImgMode ? 'image' : 'video',
           resolution: isImgMode ? `IMG ${resolvedRes}` : resolvedRes,
@@ -5016,7 +5019,8 @@
         refImages: refPayloads,
         refCount: refPayloads.length,
         aspectRatio: first.ratio || '16:9',
-        model: first.model || (isImgJob ? 'Nano Banana 3' : 'Veo 3.1 Fast'),
+        model: isImgJob ? (first.model || 'Nano Banana 3') : DEFAULT_SERVER_VIDEO_MODEL,
+        requestedModel: first.model || '',
         mode: isImgJob ? 'image' : 'video',
         mediaType: isImgJob ? 'image' : 'video',
         videoSubMode: first.videoSubMode || '',
