@@ -1258,8 +1258,9 @@
 
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
-    const APP_VERSION = '2026.12.26.v11';
+    const APP_VERSION = '2026.12.28.v15';
     const refundingClipIds = new Set();
+    const chargingClipIds = new Set();
     let validityTickInterval = null;
     let isHandlingExpiryLogout = false;
     let remoteTargetVersion = '';
@@ -2234,6 +2235,11 @@
     let userDocUnsubscribe = null;
     let projectsUnsubscribe = null;
     let modelsUnsubscribe = null;
+    let modelControlsUnsubscribe = null;
+    let resellerPkgUnsubscribe = null;
+    let allRawModels = [];
+    let modelControlsMap = {};
+    const mainPackageRates = { 1: { credits: 25000, priceBdt: 500 }, 2: { credits: 45000, priceBdt: 800 } };
     let assignedStreamUrl = DEFAULT_VPS_WORKER_URL;
     let assignedSlotNumber = 1;
     const liveProxySlots = { 1: null, 2: null, 3: null };
@@ -2245,6 +2251,7 @@
     let isGeneratingSubmit = false;
     let isStoppingGeneration = false;
     let isRetryingPendingRefunds = false;
+    let isRetryingPendingCharges = false;
     let workspaceRenderRaf = null;
 
     let customerProjects = [];
@@ -2544,9 +2551,12 @@
       document.getElementById('prof-credits').textContent = credits.toLocaleString();
       document.getElementById('dock-credits').textContent = `${credits.toLocaleString()} Cr`;
 
-      // Progress bar scales gracefully against package size (25K / 45K / 50 for trial)
-      const cap = isTrial ? Math.max(50, credits) : (credits > 25000 ? 45000 : 25000);
-      const pct = Math.min(100, Math.max(4, Math.round((credits / cap) * 100)));
+      // Progress bar scales gracefully against Admin-configured package size (or trial quota)
+      const pkgNum = isTrial ? 0 : detectUserPackageNum(user);
+      const pkgCap = isTrial
+        ? Math.max(50, credits)
+        : Math.max(Number(user.packageCredits || 0), Number((mainPackageRates[pkgNum] && mainPackageRates[pkgNum].credits) || 25000), credits, 1);
+      const pct = Math.min(100, Math.max(4, Math.round((credits / pkgCap) * 100)));
       const bar = document.getElementById('prof-credits-bar');
       if (bar) bar.style.width = `${pct}%`;
 
@@ -2563,13 +2573,15 @@
         planPill.textContent = `Free Trial (${user.trialDurationHours || 1}h Access)`;
         planDot.className = 'w-1.5 h-1.5 rounded-full bg-cyan-400';
       } else {
-        tierBadge.textContent = 'ULTRA';
-        tierBadge.className = 'px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/30 text-[10px] font-semibold text-blue-300 uppercase tracking-wide';
-        planPill.textContent = 'Flow Ultra Active';
+        tierBadge.textContent = pkgNum === 2 ? 'PKG 2' : 'PKG 1';
+        tierBadge.className = pkgNum === 2
+          ? 'px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-400/35 text-[10px] font-semibold text-purple-300 uppercase tracking-wide'
+          : 'px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/30 text-[10px] font-semibold text-blue-300 uppercase tracking-wide';
+        planPill.textContent = `Flow Ultra • Package ${pkgNum}`;
         planDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
       }
 
-      document.getElementById('prof-model').textContent = state.selectedModelName || user.assignedModel || 'Not Assigned';
+      document.getElementById('prof-model').textContent = state.selectedModelName || user.assignedModel || 'Default';
       document.getElementById('prof-server-node').innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>Server ${assignedSlotNumber}</span>`;
       document.getElementById('prof-devices').textContent = `${devs.length}/2 Linked →`;
       document.getElementById('dock-device-count').textContent = `Devices (${devs.length}/2)`;
@@ -2671,114 +2683,272 @@
       showToast(`Switched to Server ${slotNum}`);
     }
 
-    /* ================= ADMIN PANEL AI MODELS STRICT SYNC ================= */
+    /* ================= ADMIN PANEL AI MODELS, CREDIT COST & PACKAGE SYNC ================= */
+    const BUILT_IN_IMAGE_MODELS = [
+      { name: 'Nano Banana 3', id: 'nano-banana-3', category: 'image', cost: 0, subLabel: 'Latest Flow image model', builtIn: true },
+      { name: 'Nano Banana 2.1', id: 'nano-banana-2.1', category: 'image', cost: 0, subLabel: 'Balanced quality & speed', builtIn: true },
+      { name: 'Nano Banana 2 Lite', id: 'nano-banana-2-lite', category: 'image', cost: 0, subLabel: 'Fast lightweight renders', builtIn: true }
+    ];
+
+    function normModelKey(name) {
+      return String(name || '').trim().toLowerCase();
+    }
+
+    function guessModelCategory(name, savedCat) {
+      if (savedCat === 'image' || savedCat === 'video') return savedCat;
+      return /nano|banana|imagen/i.test(String(name || '')) ? 'image' : 'video';
+    }
+
+    function detectUserPackageNum(u) {
+      if (!u) return 1;
+      const p1 = Number((mainPackageRates[1] && mainPackageRates[1].credits) || 25000);
+      const p2 = Number((mainPackageRates[2] && mainPackageRates[2].credits) || 45000);
+      const pCr = Number(u.packageCredits || 0);
+      const ref = pCr > 0 ? pCr : Number(u.credits || 0);
+      if (p1 === p2) return 1;
+      if (p2 > p1) return Math.abs(ref - p2) <= Math.abs(ref - p1) ? 2 : 1;
+      return Math.abs(ref - p1) <= Math.abs(ref - p2) ? 1 : 2;
+    }
+
+    function getUserPackageKey(u) {
+      if (!u) return 'pkg1';
+      if (u.isTrial === true) return 'trial';
+      return detectUserPackageNum(u) === 2 ? 'pkg2' : 'pkg1';
+    }
+
+    function resolvePkgModelCost(cfg, pkgKey, fallbackCost) {
+      const safeCfg = cfg && typeof cfg === 'object' ? cfg : {};
+      const fieldMap = { pkg1: 'costPkg1', pkg2: 'costPkg2', trial: 'costTrial' };
+      const specRaw = safeCfg[fieldMap[pkgKey]];
+      if (specRaw !== undefined && specRaw !== null && specRaw !== '' && Number.isFinite(Number(specRaw))) {
+        return Math.max(0, Math.round(Number(specRaw)));
+      }
+      if (safeCfg.cost !== undefined && safeCfg.cost !== null && safeCfg.cost !== '' && Number.isFinite(Number(safeCfg.cost))) {
+        return Math.max(0, Math.round(Number(safeCfg.cost)));
+      }
+      return Math.max(0, Math.round(Number(fallbackCost) || 0));
+    }
+
+    function rebuildAndSyncCustomerModels(userObj) {
+      const user = userObj || currentSessionUser;
+      if (!user) return;
+      const pkgKey = getUserPackageKey(user);
+      const byKey = new Map();
+
+      // 1. Built-in Flow Image models (per-package cost & access controlled by Admin settings/model_controls)
+      BUILT_IN_IMAGE_MODELS.forEach(bi => {
+        const k = normModelKey(bi.name);
+        const cfg = modelControlsMap[k] || {};
+        const costPkg1 = resolvePkgModelCost(cfg, 'pkg1', bi.cost);
+        const costPkg2 = resolvePkgModelCost(cfg, 'pkg2', bi.cost);
+        const costTrial = resolvePkgModelCost(cfg, 'trial', bi.cost);
+        const costVal = pkgKey === 'pkg2' ? costPkg2 : (pkgKey === 'trial' ? costTrial : costPkg1);
+        byKey.set(k, {
+          key: k,
+          name: String(cfg.name || bi.name).trim(),
+          id: String(cfg.id || bi.id).trim(),
+          category: guessModelCategory(bi.name, cfg.category || 'image'),
+          cost: costVal,
+          costPkg1,
+          costPkg2,
+          costTrial,
+          subLabel: bi.subLabel,
+          active: cfg.active !== undefined ? cfg.active !== false : true,
+          pkg1: cfg.pkg1 !== undefined ? cfg.pkg1 !== false : true,
+          pkg2: cfg.pkg2 !== undefined ? cfg.pkg2 !== false : true,
+          trial: cfg.trial !== undefined ? cfg.trial !== false : true
+        });
+      });
+
+      // 2. PocketBase `models` collection docs merged with `settings/model_controls` per-package overrides
+      allRawModels.forEach((m, idx) => {
+        if (!m || !m.name) return;
+        const k = normModelKey(m.name);
+        const cfg = modelControlsMap[k] || {};
+        const prev = byKey.get(k);
+        const cat = guessModelCategory(m.name, cfg.category || (prev && prev.category));
+        const defaultCost = cat === 'image' ? 0 : (Number(m.cost) > 0 ? Number(m.cost) : (idx === 0 ? 10 : (idx === 1 ? 20 : 15)));
+        const costPkg1 = resolvePkgModelCost(cfg, 'pkg1', defaultCost);
+        const costPkg2 = resolvePkgModelCost(cfg, 'pkg2', defaultCost);
+        const costTrial = resolvePkgModelCost(cfg, 'trial', defaultCost);
+        const costVal = pkgKey === 'pkg2' ? costPkg2 : (pkgKey === 'trial' ? costTrial : costPkg1);
+        byKey.set(k, {
+          key: k,
+          name: String(cfg.name || m.name).trim(),
+          id: String(cfg.id || m.id || (prev && prev.id) || '').trim(),
+          category: cat,
+          cost: costVal,
+          costPkg1,
+          costPkg2,
+          costTrial,
+          subLabel: (prev && prev.subLabel) || '',
+          active: cfg.active !== undefined ? cfg.active !== false : (m.active !== false),
+          pkg1: cfg.pkg1 !== undefined ? cfg.pkg1 !== false : true,
+          pkg2: cfg.pkg2 !== undefined ? cfg.pkg2 !== false : true,
+          trial: cfg.trial !== undefined ? cfg.trial !== false : true
+        });
+      });
+
+      // 3. Any extra model created solely inside `settings/model_controls`
+      Object.entries(modelControlsMap || {}).forEach(([rawKey, cfg]) => {
+        if (!cfg || !cfg.name) return;
+        const k = normModelKey(rawKey || cfg.name);
+        if (byKey.has(k)) return;
+        const cat = guessModelCategory(cfg.name, cfg.category);
+        const defCost = cat === 'image' ? 0 : 10;
+        const costPkg1 = resolvePkgModelCost(cfg, 'pkg1', defCost);
+        const costPkg2 = resolvePkgModelCost(cfg, 'pkg2', defCost);
+        const costTrial = resolvePkgModelCost(cfg, 'trial', defCost);
+        const costVal = pkgKey === 'pkg2' ? costPkg2 : (pkgKey === 'trial' ? costTrial : costPkg1);
+        byKey.set(k, {
+          key: k,
+          name: String(cfg.name).trim(),
+          id: String(cfg.id || '').trim(),
+          category: cat,
+          cost: costVal,
+          costPkg1,
+          costPkg2,
+          costTrial,
+          subLabel: '',
+          active: cfg.active !== false,
+          pkg1: cfg.pkg1 !== false,
+          pkg2: cfg.pkg2 !== false,
+          trial: cfg.trial !== false
+        });
+      });
+
+      const mergedAll = Array.from(byKey.values());
+      const allowedForPkg = mergedAll.filter(m => m.active !== false && m[pkgKey] === true);
+
+      const videoModels = allowedForPkg
+        .filter(m => m.category === 'video')
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      const imageModels = allowedForPkg
+        .filter(m => m.category === 'image')
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      const assignedKey = normModelKey(user.assignedModel || '');
+      const hasAnyCtrlConfig = Object.keys(modelControlsMap || {}).length > 0;
+
+      // Safe fallback only when no model controls are configured yet
+      let finalVideoModels = videoModels;
+      if (finalVideoModels.length === 0 && !hasAnyCtrlConfig) {
+        finalVideoModels = [{
+          key: assignedKey || 'veo 3.1 fast',
+          name: user.assignedModel || 'Veo 3.1 Fast',
+          id: '',
+          category: 'video',
+          cost: 10,
+          subLabel: '',
+          active: true,
+          pkg1: true,
+          pkg2: true,
+          trial: true
+        }];
+      }
+
+      state.adminModels = finalVideoModels;
+      state.imageModels = imageModels;
+
+      // Pick active Video model (keep user choice if still allowed, else assigned if allowed, else first allowed)
+      const vidByPrev = finalVideoModels.find(m => m.name === state.selectedVideoModelName);
+      const vidByAssigned = assignedKey ? finalVideoModels.find(m => normModelKey(m.name) === assignedKey) : null;
+      const vidChosen = vidByPrev || vidByAssigned || finalVideoModels[0] || null;
+      if (vidChosen) {
+        state.selectedVideoModelName = vidChosen.name;
+        state.selectedVideoModelCost = Math.max(0, Number(vidChosen.cost || 0));
+      } else {
+        state.selectedVideoModelName = '';
+        state.selectedVideoModelCost = 0;
+      }
+
+      // Pick active Image model (honor Admin-configured cost >= 0)
+      const imgByPrev = imageModels.find(m => m.name === state.selectedImageModelName);
+      const imgChosen = imgByPrev || imageModels[0] || null;
+      if (imgChosen) {
+        state.selectedImageModelName = imgChosen.name;
+        state.selectedImageModelCost = Math.max(0, Number(imgChosen.cost || 0));
+      } else {
+        state.selectedImageModelName = '';
+        state.selectedImageModelCost = 0;
+      }
+
+      state.selectedModelName = state.mode === 'image' ? state.selectedImageModelName : state.selectedVideoModelName;
+      state.selectedModelCost = state.mode === 'image' ? state.selectedImageModelCost : state.selectedVideoModelCost;
+
+      renderAdminModelMenus();
+      updatePromptPill();
+      if (currentSessionUser) syncProfileDetails(currentSessionUser);
+    }
+
     function syncModelsDropdown(user) {
       if (modelsUnsubscribe) modelsUnsubscribe();
+      if (modelControlsUnsubscribe) modelControlsUnsubscribe();
+      if (resellerPkgUnsubscribe) resellerPkgUnsubscribe();
+
+      resellerPkgUnsubscribe = db.collection('settings').doc('reseller_packages').onSnapshot(doc => {
+        if (doc.exists) {
+          const d = doc.data() || {};
+          mainPackageRates[1] = { credits: Number(d.pkg1Credits || 25000), priceBdt: Number(d.pkg1PriceBdt || 500) };
+          mainPackageRates[2] = { credits: Number(d.pkg2Credits || 45000), priceBdt: Number(d.pkg2PriceBdt || 800) };
+        }
+        rebuildAndSyncCustomerModels(currentSessionUser || user);
+      }, err => console.warn('reseller_packages error:', err));
+
+      modelControlsUnsubscribe = db.collection('settings').doc('model_controls').onSnapshot(doc => {
+        const d = doc.exists ? (doc.data() || {}) : {};
+        modelControlsMap = (d.models && typeof d.models === 'object') ? { ...d.models } : {};
+        rebuildAndSyncCustomerModels(currentSessionUser || user);
+      }, err => console.warn('model_controls error:', err));
+
       modelsUnsubscribe = db.collection('models').onSnapshot(snap => {
-        const list = [];
+        allRawModels = [];
         snap.forEach(d => {
           const m = d.data() || {};
-          if (m.active !== false && m.name) {
-            list.push({ name: String(m.name).trim(), id: m.id || '', cost: Number(m.cost) || 0 });
+          if (m.name) {
+            allRawModels.push({ name: String(m.name).trim(), id: m.id || '', cost: Number(m.cost) || 0, active: m.active !== false });
           }
         });
-
-        // Assign consistent default costs if Admin didn't set a custom `cost` field
-        const normalized = list.map((m, idx) => ({
-          name: m.name,
-          id: m.id,
-          cost: m.cost > 0 ? m.cost : (idx === 0 ? 10 : (idx === 1 ? 20 : 15)),
-          isAssigned: Boolean(user.assignedModel && m.name.toLowerCase() === String(user.assignedModel).trim().toLowerCase())
-        }));
-
-        // Ensure Admin-assigned model for this customer is ALWAYS visible & prioritized
-        if (user.assignedModel && !normalized.some(m => m.isAssigned)) {
-          normalized.unshift({
-            name: String(user.assignedModel).trim(),
-            id: 'assigned-model',
-            cost: 10,
-            isAssigned: true
-          });
-        }
-
-        if (normalized.length === 0) {
-          normalized.push({
-            name: user.assignedModel || 'Veo 3.1 Fast',
-            id: 'default',
-            cost: 10,
-            isAssigned: true
-          });
-        }
-
-        state.adminModels = normalized;
-
-        // Build Image models list: always 0 credits (matching Google Flow default)
-        const builtInImgModels = [
-          { name: 'Nano Banana 3', id: 'nano-banana-3', cost: 0, subLabel: 'Latest Flow image model' },
-          { name: 'Nano Banana 2.1', id: 'nano-banana-2.1', cost: 0, subLabel: 'Balanced quality & speed' },
-          { name: 'Nano Banana 2 Lite', id: 'nano-banana-2-lite', cost: 0, subLabel: 'Fast lightweight renders' }
-        ];
-        const imgMerged = builtInImgModels.map(bi => ({ ...bi, cost: 0 }));
-        list.forEach(am => {
-          if (/nano|banana|imagen/i.test(am.name) && !imgMerged.some(x => x.name.toLowerCase() === am.name.toLowerCase())) {
-            imgMerged.push({ name: am.name, id: am.id || '', cost: 0, subLabel: 'Admin Image Model' });
-          }
-        });
-        state.imageModels = imgMerged;
-
-        // Video model selection strictly uses Admin list
-        const vidExisting = normalized.find(m => m.name === state.selectedVideoModelName);
-        const vidPreferred = vidExisting || normalized.find(m => m.isAssigned) || normalized[0];
-        state.selectedVideoModelName = vidPreferred.name;
-        state.selectedVideoModelCost = vidPreferred.cost;
-
-        // Image model selection strictly uses Flow image models
-        const imgExisting = imgMerged.find(m => m.name === state.selectedImageModelName);
-        const imgPreferred = imgExisting || imgMerged[0];
-        state.selectedImageModelName = imgPreferred.name;
-        state.selectedImageModelCost = 0;
-
-        state.selectedModelName = state.mode === 'image' ? state.selectedImageModelName : state.selectedVideoModelName;
-        state.selectedModelCost = state.mode === 'image' ? 0 : state.selectedVideoModelCost;
-
-        renderAdminModelMenus();
-        updatePromptPill();
-        if (currentSessionUser) syncProfileDetails(currentSessionUser);
+        rebuildAndSyncCustomerModels(currentSessionUser || user);
       }, err => console.warn('models error:', err));
     }
 
     function renderAdminModelMenus() {
       const vLabel = document.getElementById('video-model-label');
       const iLabel = document.getElementById('image-model-label');
-      if (vLabel) vLabel.textContent = state.selectedVideoModelName || state.selectedModelName || 'Select model';
-      if (iLabel) iLabel.textContent = state.selectedImageModelName || 'Nano Banana 3';
+      if (vLabel) vLabel.textContent = state.selectedVideoModelName || 'No video model available';
+      if (iLabel) iLabel.textContent = state.selectedImageModelName || 'No image model available';
 
-      const buildMenuHtml = (menuType, items, activeName) => items.map((m, idx) => {
-        const isSelected = m.name === activeName;
-        const creditTxt = menuType === 'image' ? '0 credits (Free)' : `${m.cost} credits`;
-        const subLine = m.isAssigned
-          ? `Assigned by Admin • ${creditTxt}`
-          : (m.subLabel ? `${m.subLabel} • ${creditTxt}` : `${m.id ? m.id + ' • ' : ''}${creditTxt}`);
-        return `
-          <button type="button" onclick="selectAdminModel(${idx}, '${menuType}')"
-            class="w-full px-3 py-2.5 rounded-xl hover:bg-[#2f2f36] flex items-center justify-between text-left transition ${isSelected ? 'bg-white/[0.06]' : ''}">
-            <div class="min-w-0 pr-2">
-              <div class="text-xs font-medium text-white truncate flex items-center gap-1.5">
-                <span>${escHtml(m.name)}</span>
-                ${m.isAssigned ? '<span class="px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 text-[9px] font-semibold">ASSIGNED</span>' : ''}
+      const buildMenuHtml = (menuType, items, activeName) => {
+        if (!Array.isArray(items) || items.length === 0) {
+          return `<div class="px-3 py-3 text-center text-[11px] text-neutral-400">No models available for your package</div>`;
+        }
+        return items.map((m, idx) => {
+          const isSelected = m.name === activeName;
+          const costNum = Math.max(0, Number(m.cost || 0));
+          const creditTxt = costNum === 0 ? '0 credits (Free)' : `${costNum} credits`;
+          const subLine = creditTxt;
+          return `
+            <button type="button" onclick="selectAdminModel(${idx}, '${menuType}')"
+              class="w-full px-3 py-2.5 rounded-xl hover:bg-[#2f2f36] flex items-center justify-between text-left transition ${isSelected ? 'bg-white/[0.06]' : ''}">
+              <div class="min-w-0 pr-2">
+                <div class="text-xs font-medium text-white truncate flex items-center gap-1.5">
+                  <span>${escHtml(m.name)}</span>
+                </div>
+                <div class="text-[10.5px] text-neutral-400 truncate">${escHtml(subLine)}</div>
               </div>
-              <div class="text-[10.5px] text-neutral-400 truncate">${escHtml(subLine)}</div>
-            </div>
-            ${isSelected
-              ? '<svg class="w-4 h-4 text-white stroke-current fill-none shrink-0" stroke-width="2.2" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>'
-              : ''}
-          </button>
-        `;
-      }).join('');
+              ${isSelected
+                ? '<svg class="w-4 h-4 text-white stroke-current fill-none shrink-0" stroke-width="2.2" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>'
+                : ''}
+            </button>
+          `;
+        }).join('');
+      };
 
       const vMenu = document.getElementById('video-model-menu');
       const iMenu = document.getElementById('image-model-menu');
-      if (vMenu) vMenu.innerHTML = buildMenuHtml('video', state.adminModels, state.selectedVideoModelName || state.selectedModelName);
+      if (vMenu) vMenu.innerHTML = buildMenuHtml('video', state.adminModels, state.selectedVideoModelName);
       if (iMenu) iMenu.innerHTML = buildMenuHtml('image', state.imageModels, state.selectedImageModelName);
     }
 
@@ -2786,11 +2956,12 @@
       if (menuType === 'image') {
         const m = state.imageModels[index];
         if (!m) return;
+        const imgCost = Math.max(0, Number(m.cost || 0));
         state.selectedImageModelName = m.name;
-        state.selectedImageModelCost = 0;
+        state.selectedImageModelCost = imgCost;
         if (state.mode === 'image') {
           state.selectedModelName = m.name;
-          state.selectedModelCost = 0;
+          state.selectedModelCost = imgCost;
         }
         renderAdminModelMenus();
         const iMenu = document.getElementById('image-model-menu');
@@ -2802,11 +2973,12 @@
       }
       const m = state.adminModels[index];
       if (!m) return;
+      const vidCost = Math.max(0, Number(m.cost || 0));
       state.selectedVideoModelName = m.name;
-      state.selectedVideoModelCost = m.cost;
+      state.selectedVideoModelCost = vidCost;
       if (state.mode !== 'image') {
         state.selectedModelName = m.name;
-        state.selectedModelCost = m.cost;
+        state.selectedModelCost = vidCost;
       }
       renderAdminModelMenus();
       const vMenu = document.getElementById('video-model-menu');
@@ -2897,8 +3069,8 @@
         tabVid.className = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition text-neutral-200 hover:text-white border-2 border-transparent';
         imgControls.classList.remove('hidden');
         vidControls.classList.add('hidden');
-        state.selectedModelName = state.selectedImageModelName || 'Nano Banana 3';
-        state.selectedModelCost = 0;
+        state.selectedModelName = state.selectedImageModelName || '';
+        state.selectedModelCost = Math.max(0, Number(state.selectedImageModelCost || 0));
         if (genBtn) genBtn.title = 'Generate image';
         setAspectRatio(state.imageRatio || '16:9');
       } else {
@@ -2906,8 +3078,8 @@
         tabImg.className = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium transition text-neutral-200 hover:text-white border-2 border-transparent';
         vidControls.classList.remove('hidden');
         imgControls.classList.add('hidden');
-        state.selectedModelName = state.selectedVideoModelName || (currentSessionUser && currentSessionUser.assignedModel) || 'Veo 3.1 Fast';
-        state.selectedModelCost = Number(state.selectedVideoModelCost || 10);
+        state.selectedModelName = state.selectedVideoModelName || '';
+        state.selectedModelCost = Math.max(0, Number(state.selectedVideoModelCost ?? 0));
         if (genBtn) genBtn.title = 'Generate video';
         const vr = (state.videoRatio === '9:16') ? '9:16' : '16:9';
         setAspectRatio(vr);
@@ -3047,17 +3219,20 @@
       if (pillRatio) pillRatio.textContent = state.aspectRatio;
       if (pillBatch) pillBatch.textContent = `x${state.batchCount}`;
       if (creditsLabel) {
-        if (state.mode === 'image') {
-          creditsLabel.textContent = state.batchCount > 1
-            ? `0 credits (${state.batchCount} images)`
-            : '0 credits';
-        } else {
-          const unitCost = Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
-          const count = Math.max(1, Math.min(4, Number(state.batchCount || 1)));
-          const totalCost = unitCost * count;
+        const count = Math.max(1, Math.min(4, Number(state.batchCount || 1)));
+        const rawUnit = state.mode === 'image'
+          ? Number(state.selectedImageModelCost ?? 0)
+          : Number(state.selectedVideoModelCost ?? state.selectedModelCost ?? 0);
+        const unitCost = Number.isFinite(rawUnit) ? Math.max(0, rawUnit) : 0;
+        const totalCost = unitCost * count;
+        if (unitCost === 0) {
           creditsLabel.textContent = count > 1
-            ? `${totalCost} credits (${count} × ${unitCost})`
-            : `${unitCost} credits`;
+            ? `0 credits (${count} ${state.mode === 'image' ? 'images' : 'videos'} • Free)`
+            : '0 credits (Free)';
+        } else {
+          creditsLabel.textContent = count > 1
+            ? `${totalCost} credits (${count} × ${unitCost} • on completion)`
+            : `${unitCost} credits (on completion)`;
         }
       }
     }
@@ -3260,12 +3435,14 @@
         }
         const uData = doc.data();
         const prevAssigned = currentSessionUser ? currentSessionUser.assignedModel : null;
+        const prevPkgKey = currentSessionUser ? getUserPackageKey(currentSessionUser) : null;
         currentSessionUser = { id: doc.id, ...uData };
+        const nextPkgKey = getUserPackageKey(currentSessionUser);
         syncProfileDetails(currentSessionUser);
 
-        // If Admin changed this customer's assignedModel live, refresh model dropdown
-        if (uData.assignedModel !== prevAssigned) {
-          syncModelsDropdown(currentSessionUser);
+        // Refresh allowed models live if Admin/Reseller changed assignedModel or package tier!
+        if (uData.assignedModel !== prevAssigned || nextPkgKey !== prevPkgKey) {
+          rebuildAndSyncCustomerModels(currentSessionUser);
         }
 
         if (uData.active === false) {
@@ -3333,7 +3510,8 @@
             }
           }
 
-          // Auto-heal any failed/cancelled paid clips whose refund was interrupted mid-flight
+          // Auto-heal any pending completion charges and legacy upfront-deducted refunds
+          retryAllPendingCharges();
           retryAllPendingRefunds();
 
           if (workspaceRenderRaf) cancelAnimationFrame(workspaceRenderRaf);
@@ -3398,7 +3576,7 @@
       if (e) e.stopPropagation();
       const projCheck = customerProjects.find(p => p.id === projId);
       if (projCheck && (projCheck.clips || []).some(c => c.status === 'processing')) {
-        showToast('প্রজেক্টে একটি জেনারেশন চলছে — আগে চারকোনা Stop (■) বাটনে ক্লিক করে বন্ধ করুন (ক্রেডিট অটো-রিফান্ড হবে)।');
+        showToast('প্রজেক্টে একটি জেনারেশন চলছে — আগে চারকোনা Stop (■) বাটনে ক্লিক করে বন্ধ করুন (অসম্পূর্ণ জবে কোনো ক্রেডিট কাটা হবে না)।');
         return;
       }
       if (!confirm('এই প্রজেক্টটি স্থায়ীভাবে ডিলিট করতে চান?')) return;
@@ -3610,6 +3788,7 @@
                 </div>
 
                 <div class="flex items-center gap-1 shrink-0">
+                  ${c.chargePending && !c.charged && Number(c.cost || 0) > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-amber-500/25 backdrop-blur border border-amber-400/40 text-[9.5px] font-medium text-amber-200">⏳ -${Number(c.cost)} Cr</span>` : ''}
                   ${Number(c.refCount || (Array.isArray(c.refImages) ? c.refImages.length : 0)) > 1 ? `<span class="px-1.5 py-0.5 rounded-full bg-blue-500/25 backdrop-blur border border-blue-400/35 text-[9.5px] font-medium text-blue-200">${Number(c.refCount || c.refImages.length)} Refs</span>` : ''}
                   <span class="px-2 py-0.5 rounded-full bg-black/65 backdrop-blur border border-white/10 text-[10px] font-medium text-neutral-200 shrink-0">${topBadge}</span>
                 </div>
@@ -3636,12 +3815,15 @@
         if (c.status === 'failed' || c.status === 'cancelled') {
           const isCancelled = c.status === 'cancelled';
           const clipCostNum = Math.max(0, Number(c.cost || 0));
+          const isOnCompleteNotCharged = c.billingMode === 'on_complete' && c.charged !== true;
           const refundBadge = clipCostNum > 0
-            ? (c.refunded
-                ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10.5px] font-semibold text-emerald-300">💎 +${clipCostNum} Cr Refunded</span>`
-                : (c.refundPending
-                    ? `<button type="button" onclick="retrySingleClipRefund('${c.id}')" class="px-2.5 py-0.5 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[10px] font-semibold text-amber-200 cursor-pointer transition">⏳ Retry +${clipCostNum} Cr</button>`
-                    : `<span class="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] text-neutral-300">No Refund</span>`))
+            ? (isOnCompleteNotCharged
+                ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10.5px] font-semibold text-emerald-300">✓ 0 Cr Deducted</span>`
+                : (c.refunded
+                    ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10.5px] font-semibold text-emerald-300">💎 +${clipCostNum} Cr Refunded</span>`
+                    : (c.refundPending
+                        ? `<button type="button" onclick="retrySingleClipRefund('${c.id}')" class="px-2.5 py-0.5 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[10px] font-semibold text-amber-200 cursor-pointer transition">⏳ Retry +${clipCostNum} Cr</button>`
+                        : `<span class="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] text-neutral-300">0 Cr Refund</span>`)))
             : `<span class="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] text-neutral-400">0 Cr</span>`;
           const shellCls = isCancelled
             ? 'bg-amber-950/20 border-amber-500/30'
@@ -3798,6 +3980,9 @@
       const msg = isImageClip(target) ? 'এই ইমেজটি ডিলিট করতে চান?' : 'এই ভিডিও ক্লিপটি ডিলিট করতে চান?';
       if (!confirm(msg)) return;
       const projId = activeProjectId;
+      if (target && target.status === 'completed' && target.chargePending === true && target.charged !== true && Number(target.cost || 0) > 0) {
+        await chargeClipOnComplete(projId, clipId).catch(() => {});
+      }
       await withProjectWriteLock(projId, async () => {
         const snap = await db.collection('flow_projects').doc(projId).get();
         if (!snap.exists) return;
@@ -4282,8 +4467,8 @@
         btn.dataset.mode = 'stop';
         const cntLabel = activeJob.clipIds.length > 1 ? ` (${activeJob.clipIds.length} items)` : '';
         btn.title = activeJob.inOtherProject
-          ? `Running in "${activeJob.projectTitle}"${cntLabel} — Click to stop & refund`
-          : `Stop generation${cntLabel} (Cancel & refund)`;
+          ? `Running in "${activeJob.projectTitle}"${cntLabel} — Click to stop`
+          : `Stop generation${cntLabel}`;
         btn.className = 'w-9 h-9 rounded-lg bg-white hover:bg-red-50 text-black border border-red-400/65 flex items-center justify-center shrink-0 transition-all shadow-lg ring-2 ring-red-500/35 cursor-pointer';
         btn.innerHTML = '<svg class="w-3.5 h-3.5 fill-current animate-pulse" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/></svg>';
       } else {
@@ -4359,8 +4544,8 @@
     }
 
     async function adjustUserCreditsVerified(ownerUid, delta, label = 'ক্রেডিট আপডেট') {
-      const numDelta = Number(delta || 0);
-      if (!ownerUid || !Number.isFinite(numDelta) || numDelta === 0) return { ok: true, before: null, after: null };
+      const rawDelta = Number(delta || 0);
+      if (!ownerUid || !Number.isFinite(rawDelta) || rawDelta === 0) return { ok: true, before: null, after: null, applied: 0 };
       const userRef = db.collection('users').doc(ownerUid);
       let lastErr = null;
 
@@ -4368,21 +4553,24 @@
         try {
           const beforeSnap = await withTimeout(userRef.get(), 10000, `${label} (ব্যালেন্স লোড)`);
           if (!beforeSnap.exists) throw new Error('User record not found');
-          const beforeCredits = Number(beforeSnap.data().credits ?? 0);
-          const expectedAfter = Math.max(0, beforeCredits + numDelta);
+          const beforeCredits = Math.max(0, Number(beforeSnap.data().credits ?? 0));
+          // Prevent negative balances when charging on completion
+          const actualDelta = rawDelta < 0 ? -Math.min(beforeCredits, Math.abs(rawDelta)) : rawDelta;
+          if (actualDelta === 0) {
+            return { ok: true, before: beforeCredits, after: beforeCredits, applied: 0 };
+          }
+          const expectedAfter = Math.max(0, beforeCredits + actualDelta);
 
           let updatedSnap = null;
-          let usedAbsolute = false;
           try {
             updatedSnap = await withTimeout(
-              userRef.update({ credits: firebase.firestore.FieldValue.increment(numDelta) }),
+              userRef.update({ credits: firebase.firestore.FieldValue.increment(actualDelta) }),
               10000,
               label
             );
           } catch (incErr) {
-            // If server rejected `credits+`/`credits-` modifier (400/422), retry directly with numeric balance
+            // Only fall back to explicit numeric value when modifier syntax itself is rejected (400/422)
             if (incErr && (incErr.status === 400 || incErr.status === 422)) {
-              usedAbsolute = true;
               updatedSnap = await withTimeout(userRef.update({ credits: expectedAfter }), 10000, label);
             } else {
               throw incErr;
@@ -4394,19 +4582,21 @@
             const verifySnap = await withTimeout(userRef.get(), 8000, `${label} (যাচাই)`);
             afterCredits = verifySnap.exists ? Number(verifySnap.data().credits ?? NaN) : NaN;
           }
-
-          // Guard against a silent no-op where server returned 200 without moving `credits`
-          if (!usedAbsolute && Number.isFinite(afterCredits) && Math.abs(afterCredits - beforeCredits) < 0.001) {
-            console.warn(`[Credits] Modifier appeared unchanged (${beforeCredits} + ${numDelta} => ${afterCredits}); retrying explicit value ${expectedAfter}`);
-            const absSnap = await withTimeout(userRef.update({ credits: expectedAfter }), 10000, `${label} (নিশ্চিতকরণ)`);
-            afterCredits = absSnap && absSnap.exists ? Number(absSnap.data().credits ?? expectedAfter) : expectedAfter;
+          if (!Number.isFinite(afterCredits)) {
+            throw new Error('Server did not return a valid numeric credits balance');
           }
 
-          if (currentSessionUser && currentSessionUser.id === ownerUid && Number.isFinite(afterCredits)) {
+          // Clamp safely if concurrent deduction pushed balance below 0
+          if (afterCredits < 0) {
+            const clampedSnap = await withTimeout(userRef.update({ credits: 0 }), 8000, `${label} (ব্যালেন্স সমন্বয়)`);
+            afterCredits = clampedSnap && clampedSnap.exists ? Number(clampedSnap.data().credits ?? 0) : 0;
+          }
+
+          if (currentSessionUser && currentSessionUser.id === ownerUid) {
             currentSessionUser = { ...currentSessionUser, credits: afterCredits };
             syncProfileDetails(currentSessionUser);
           }
-          return { ok: true, before: beforeCredits, after: afterCredits };
+          return { ok: true, before: beforeCredits, after: afterCredits, applied: actualDelta };
         } catch (err) {
           lastErr = err;
           console.warn(`[Credits] Attempt ${attempt}/3 failed for ${label}:`, err);
@@ -4414,6 +4604,106 @@
         }
       }
       throw lastErr || new Error(`${label} ব্যর্থ হয়েছে`);
+    }
+
+    async function chargeClipOnComplete(projId, clipId) {
+      if (!projId || !clipId || chargingClipIds.has(clipId)) return 0;
+      chargingClipIds.add(clipId);
+      const projRef = db.collection('flow_projects').doc(projId);
+      const chargeToken = `ctok_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      let ownerUid = currentSessionUser && currentSessionUser.id;
+      let amountToCharge = 0;
+      let chargedAmount = 0;
+
+      try {
+        // PHASE 1: Claim charge lock on this completed clip (only for billingMode === 'on_complete')
+        await withProjectWriteLock(projId, async () => {
+          const snap = await withTimeout(projRef.get(), 10000, 'চার্জ যাচাই');
+          if (!snap.exists) return;
+          const pData = snap.data() || {};
+          ownerUid = pData.userId || ownerUid;
+          const clips = Array.isArray(pData.clips) ? pData.clips : [];
+          const target = clips.find(c => c.id === clipId);
+          if (!target || target.status !== 'completed') return;
+          if (target.billingMode !== 'on_complete' || target.charged === true) return;
+          const clipCost = Math.max(0, Number(target.cost || 0));
+          if (clipCost <= 0) return;
+
+          const lockedClips = clips.map(c =>
+            c.id === clipId
+              ? { ...c, chargePending: true, chargeToken, chargeAttemptedAt: Date.now() }
+              : c
+          );
+          await withTimeout(projRef.update({ clips: lockedClips, updatedAtMs: Date.now() }), 12000, 'চার্জ লক');
+
+          const verifySnap = await withTimeout(projRef.get(), 10000, 'চার্জ লক যাচাই');
+          if (verifySnap.exists) {
+            const vTarget = (Array.isArray(verifySnap.data().clips) ? verifySnap.data().clips : []).find(c => c.id === clipId);
+            if (vTarget && vTarget.chargeToken === chargeToken && vTarget.charged !== true && vTarget.chargePending === true) {
+              amountToCharge = clipCost;
+            }
+          }
+        });
+
+        if (amountToCharge <= 0 || !ownerUid) return 0;
+
+        // PHASE 2: Deduct ONLY now that the video is safely completed & saved in the customer's project
+        const res = await adjustUserCreditsVerified(ownerUid, -amountToCharge, 'ভিডিও ক্রেডিট কাটা');
+        chargedAmount = Math.abs(Number(res.applied || amountToCharge));
+
+        // PHASE 3: Mark clip charged: true, chargePending: false
+        await withProjectWriteLock(projId, async () => {
+          const postSnap = await withTimeout(projRef.get(), 10000, 'চার্জ স্ট্যাটাস সেভ');
+          if (!postSnap.exists) return;
+          const postClips = (Array.isArray(postSnap.data().clips) ? postSnap.data().clips : []).map(c =>
+            c.id === clipId
+              ? { ...c, charged: true, chargePending: false, chargedAmount, chargedAt: Date.now() }
+              : c
+          );
+          await withTimeout(projRef.update({ clips: postClips, updatedAtMs: Date.now() }), 12000, 'চার্জ কনফার্ম');
+          const lp = customerProjects.find(p => p.id === projId);
+          if (lp) lp.clips = postClips;
+        });
+
+        db.collection('video_jobs').doc(clipId).update({
+          status: 'completed',
+          charged: true,
+          chargedAmount
+        }).catch(() => {});
+        return chargedAmount;
+      } catch (err) {
+        console.error('chargeClipOnComplete error (left chargePending for auto-retry):', err);
+        return -1;
+      } finally {
+        chargingClipIds.delete(clipId);
+      }
+    }
+
+    async function retryAllPendingCharges() {
+      if (isRetryingPendingCharges || !currentSessionUser) return;
+      const pending = [];
+      const nowMs = Date.now();
+      for (const proj of customerProjects) {
+        for (const c of (proj.clips || [])) {
+          if (
+            c && c.status === 'completed' && c.billingMode === 'on_complete' &&
+            c.chargePending === true && c.charged !== true && Number(c.cost || 0) > 0 &&
+            !chargingClipIds.has(c.id) &&
+            (nowMs - Number(c.chargeAttemptedAt || 0)) > 60000
+          ) {
+            pending.push({ projId: proj.id, clipId: c.id });
+          }
+        }
+      }
+      if (!pending.length) return;
+      isRetryingPendingCharges = true;
+      try {
+        for (const item of pending) {
+          await chargeClipOnComplete(item.projId, item.clipId);
+        }
+      } finally {
+        isRetryingPendingCharges = false;
+      }
     }
 
     function retrySingleClipRefund(clipId) {
@@ -4428,10 +4718,11 @@
       for (const proj of customerProjects) {
         const ids = (proj.clips || [])
           .filter(c =>
-            c && c.refundPending === true && c.refunded !== true &&
+            c && c.billingMode !== 'on_complete' &&
+            c.refundPending === true && c.refunded !== true &&
             c.status !== 'completed' && Number(c.cost || 0) > 0 &&
             !refundingClipIds.has(c.id) &&
-            (nowMs - Number(c.refundAttemptedAt || 0)) > 15000
+            (nowMs - Number(c.refundAttemptedAt || 0)) > 60000
           )
           .map(c => c.id);
         if (ids.length) pendingByProj.set(proj.id, ids);
@@ -4482,11 +4773,17 @@
 
       const isImgModeEarly = state.mode === 'image';
       const batchCount = Math.max(1, Math.min(4, Number(state.batchCount || 1)));
-      const modelName = isImgModeEarly
-        ? (state.selectedImageModelName || 'Nano Banana 3')
-        : (state.selectedVideoModelName || state.selectedModelName || currentSessionUser.assignedModel || 'Veo 3.1 Fast');
-      const unitCost = isImgModeEarly ? 0 : Number(state.selectedVideoModelCost || state.selectedModelCost || 10);
-      const totalCost = unitCost * batchCount;
+      const activePool = isImgModeEarly ? state.imageModels : state.adminModels;
+      if (!Array.isArray(activePool) || activePool.length === 0) {
+        showToast(isImgModeEarly
+          ? 'আপনার প্যাকেজে বর্তমানে কোনো Image মডেল চালু নেই।'
+          : 'আপনার প্যাকেজে বর্তমানে কোনো Video মডেল চালু নেই।');
+        return;
+      }
+      const chosenObj = activePool.find(x => x.name === (isImgModeEarly ? state.selectedImageModelName : state.selectedVideoModelName)) || activePool[0];
+      let modelName = chosenObj.name;
+      let unitCost = Math.max(0, Number.isFinite(Number(chosenObj.cost)) ? Number(chosenObj.cost) : 0);
+      let totalCost = unitCost * batchCount;
       const targetProjId = activeProjectId;
       isGeneratingSubmit = true;
       updateGenerateButtonState();
@@ -4515,7 +4812,24 @@
         return;
       }
       const freshUser = { id: freshUserSnap.id, ...freshUserSnap.data() };
+      const prevPkgKeyNow = getUserPackageKey(currentSessionUser);
       currentSessionUser = freshUser;
+      if (getUserPackageKey(freshUser) !== prevPkgKeyNow) {
+        rebuildAndSyncCustomerModels(freshUser);
+        const refreshedPool = isImgModeEarly ? state.imageModels : state.adminModels;
+        if (!Array.isArray(refreshedPool) || refreshedPool.length === 0) {
+          isGeneratingSubmit = false;
+          updateGenerateButtonState();
+          showToast(isImgModeEarly
+            ? 'আপনার বর্তমান প্যাকেজে কোনো Image মডেল চালু নেই।'
+            : 'আপনার বর্তমান প্যাকেজে কোনো Video মডেল চালু নেই।');
+          return;
+        }
+        const refreshedObj = refreshedPool.find(x => x.name === modelName) || refreshedPool[0];
+        modelName = refreshedObj.name;
+        unitCost = Math.max(0, Number.isFinite(Number(refreshedObj.cost)) ? Number(refreshedObj.cost) : 0);
+        totalCost = unitCost * batchCount;
+      }
       syncProfileDetails(freshUser);
 
       if (freshUser.active === false) {
@@ -4593,6 +4907,9 @@
           serverResolution: resolvedRes,
           serverDuration: resolvedDur,
           cost: unitCost,
+          billingMode: 'on_complete',
+          charged: false,
+          chargePending: false,
           refunded: false,
           liked: false,
           serverSlot: assignedSlotNumber,
@@ -4604,30 +4921,16 @@
       }
 
       try {
-        // Deduct total batch credits with server verification for Video mode; Image mode stays 0 credits.
-        if (totalCost > 0) {
-          await adjustUserCreditsVerified(currentSessionUser.id, -totalCost, 'ক্রেডিট কাটা');
-        }
-        try {
-          await withProjectWriteLock(targetProjId, async () => {
-            const latestSnap = await withTimeout(db.collection('flow_projects').doc(targetProjId).get(), 10000, 'প্রজেক্ট রিফ্রেশ');
-            const latestClips = (latestSnap.exists && Array.isArray(latestSnap.data().clips)) ? latestSnap.data().clips : [];
-            const updatedClips = [...newClipsBatch, ...latestClips];
-            await withTimeout(db.collection('flow_projects').doc(targetProjId).update({
-              clips: updatedClips,
-              updatedAtMs: Date.now()
-            }), 10000, 'জেনারেশন সাবমিট');
-          });
-        } catch (projErr) {
-          if (totalCost > 0) {
-            try {
-              await adjustUserCreditsVerified(currentSessionUser.id, totalCost, 'ক্রেডিট রোলব্যাক');
-            } catch (rbErr) {
-              alert(`প্রজেক্ট সেভ ব্যর্থ হয়েছে এবং ${totalCost} ক্রেডিট রোলব্যাক অটোমেটিক সম্পন্ন হয়নি। অনুগ্রহ করে অ্যাডমিনকে জানান।`);
-            }
-          }
-          throw projErr;
-        }
+        // Charge-on-Completion: credits are checked upfront above, and ONLY deducted after each video completes!
+        await withProjectWriteLock(targetProjId, async () => {
+          const latestSnap = await withTimeout(db.collection('flow_projects').doc(targetProjId).get(), 10000, 'প্রজেক্ট রিফ্রেশ');
+          const latestClips = (latestSnap.exists && Array.isArray(latestSnap.data().clips)) ? latestSnap.data().clips : [];
+          const updatedClips = [...newClipsBatch, ...latestClips];
+          await withTimeout(db.collection('flow_projects').doc(targetProjId).update({
+            clips: updatedClips,
+            updatedAtMs: Date.now()
+          }), 10000, 'জেনারেশন সাবমিট');
+        });
       } catch (batchErr) {
         isGeneratingSubmit = false;
         updateGenerateButtonState();
@@ -4673,6 +4976,8 @@
           requestedDuration: resolvedDur,
           requestedBatch: batchCount,
           cost: unitCost,
+          billingMode: 'on_complete',
+          charged: false,
           refunded: false,
           serverSlot: assignedSlotNumber,
           status: 'processing',
@@ -4683,8 +4988,8 @@
       const qtyLabel = batchCount > 1 ? ` (x${batchCount})` : '';
       const refLabel = refCount > 0 ? ` + ${refCount} ref${refCount > 1 ? 's' : ''}` : '';
       showToast(isImgMode
-        ? `Generating image${qtyLabel}${refLabel} on Server ${assignedSlotNumber} (${resolvedRatio} • ${resolvedRes})...`
-        : `Generating video${qtyLabel}${refLabel} on Server ${assignedSlotNumber} (${resolvedRatio} • ${resolvedRes} • ${resolvedDur})...`);
+        ? `Generating image${qtyLabel}${refLabel} on Server ${assignedSlotNumber} (${resolvedRatio} • ${resolvedRes})${unitCost > 0 ? ' — credits charged only on completion' : ' (Free)'}`
+        : `Generating video${qtyLabel}${refLabel} on Server ${assignedSlotNumber} (${resolvedRatio} • ${resolvedRes} • ${resolvedDur})${unitCost > 0 ? ' — credits charged only on completion' : ' (Free)'}`);
 
       const workerBase = normalizeWorkerUrl(assignedStreamUrl);
       dispatchBatchToVpsWorker(workerBase, targetProjId, batchJobId, newClipsBatch, refPayloads);
@@ -4791,6 +5096,7 @@
       const doneIndices = new Set();
       let lastProgress = 12;
       let consecutivePollErrors = 0;
+      let saveRetryCount = 0;
       let stopped = false;
 
       const scheduleNext = () => {
@@ -4869,11 +5175,24 @@
             const outIdx = Number(matchedOut.index || wantIdx);
             const outIsImg = matchedOut.mediaType === 'image' || st.mode === 'image' || /\.(png|jpe?g|webp|gif|avif)(\?|$)/i.test(String(targetUrl));
             if (cancelledJobIds.has(jobId) || stopped) return;
-            doneIndices.add(i);
-            await finalizeProjectClip(projId, clipIds[i], targetUrl, outIsImg ? 'image' : 'video', jobId, workerBase, '', outIdx);
+            const savedOk = await finalizeProjectClip(projId, clipIds[i], targetUrl, outIsImg ? 'image' : 'video', jobId, workerBase, '', outIdx);
+            if (savedOk) doneIndices.add(i);
           }
 
           if (st.status === 'completed') {
+            const hasUnsavedDeliveredOutput = outputs.some((o, idx) => {
+              if (!o) return false;
+              const u = o.imageUrl || o.mediaUrl || o.videoUrl || o.url || '';
+              if (!u) return false;
+              const posIdx = clipIds.findIndex((cid, ci) => Number(batchIndices[ci] || (ci + 1)) === Number(o.index || (idx + 1)));
+              const checkI = posIdx >= 0 ? posIdx : idx;
+              return checkI < clipIds.length && !doneIndices.has(checkI);
+            });
+            if (hasUnsavedDeliveredOutput && saveRetryCount < 3) {
+              saveRetryCount++;
+              scheduleNext();
+              return;
+            }
             stopPoll();
             await failRemaining(st.partialError || `Google Flow returned ${outputs.length}/${clipIds.length} outputs`);
             return;
@@ -4983,6 +5302,9 @@
         }
 
         let skippedCancelled = false;
+        let shouldChargeOnComplete = false;
+        let wasAlreadyCompleted = false;
+
         const saveIntoProject = async (urlVal) => {
           await withProjectWriteLock(projId, async () => {
             const projDoc = await withTimeout(db.collection('flow_projects').doc(projId).get(), 10000, 'প্রজেক্ট লোড');
@@ -4992,21 +5314,46 @@
               skippedCancelled = true;
               return;
             }
+            if (existingClip.status === 'completed' && (existingClip.videoUrl || existingClip.imageUrl)) {
+              wasAlreadyCompleted = true;
+              shouldChargeOnComplete = existingClip.billingMode === 'on_complete' && existingClip.charged !== true && Number(existingClip.cost || 0) > 0;
+              return;
+            }
             finalIsImg = finalIsImg || Boolean(existingClip && existingClip.mode === 'image');
+            const clipCost = Math.max(0, Number(existingClip.cost || 0));
+            shouldChargeOnComplete = existingClip.billingMode === 'on_complete' && existingClip.charged !== true && clipCost > 0;
+
             const clips = (projDoc.data().clips || []).map(c => {
               if (c.id !== clipId) return c;
               return finalIsImg
-                ? { ...c, status: 'completed', progress: 100, mediaType: 'image', imageUrl: urlVal, videoUrl: '', serverDeleted: canAckServerDelete }
-                : { ...c, status: 'completed', progress: 100, mediaType: 'video', videoUrl: urlVal };
+                ? {
+                    ...c,
+                    status: 'completed',
+                    progress: 100,
+                    mediaType: 'image',
+                    imageUrl: urlVal,
+                    videoUrl: '',
+                    serverDeleted: canAckServerDelete,
+                    chargePending: shouldChargeOnComplete ? true : Boolean(c.chargePending)
+                  }
+                : {
+                    ...c,
+                    status: 'completed',
+                    progress: 100,
+                    mediaType: 'video',
+                    videoUrl: urlVal,
+                    chargePending: shouldChargeOnComplete ? true : Boolean(c.chargePending)
+                  };
             });
             await withTimeout(db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() }), 12000, finalIsImg ? 'ইমেজ সেভ' : 'ভিডিও সেভ');
+            const _lpSave = customerProjects.find(p => p.id === projId);
+            if (_lpSave) _lpSave.clips = clips;
           });
         };
 
         try {
           await saveIntoProject(savedUrlToStore);
         } catch (saveErr) {
-          // If PocketBase rejected preview size, fall back once to ultra-compact 420px preview
           if (finalIsImg && savedUrlToStore.startsWith('data:image/')) {
             const b = await getFullImageBlob(clipId);
             if (b) {
@@ -5024,24 +5371,37 @@
         if (skippedCancelled) {
           if (finalIsImg && canAckServerDelete) ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
           updateGenerateButtonState();
-          return;
+          return true;
         }
 
-        // Only delete the VPS image file AFTER the customer's project record is safely saved!
         if (finalIsImg && canAckServerDelete) {
           ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
         }
 
-        const _lp = customerProjects.find(p => p.id === projId);
-        if (_lp && Array.isArray(_lp.clips)) {
-          _lp.clips = _lp.clips.map(c => c.id === clipId ? { ...c, status: 'completed', progress: 100 } : c);
+        // Deduct video credits ONLY AFTER the completed video URL is safely saved in the project!
+        let chargedCr = 0;
+        if (shouldChargeOnComplete) {
+          chargedCr = await chargeClipOnComplete(projId, clipId);
         }
+
         updateGenerateButtonState();
-        db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
-        showToast(finalIsImg ? 'Image ready! Saved to project & cleared from server.' : 'Video ready! Click card to preview or download.');
+        if (!wasAlreadyCompleted) {
+          if (!shouldChargeOnComplete) {
+            db.collection('video_jobs').doc(clipId).update({ status: 'completed' }).catch(() => {});
+          }
+          showToast(finalIsImg
+            ? (chargedCr > 0
+                ? `Image ready! -${chargedCr} Cr deducted & cleared from server.`
+                : 'Image ready! Saved to project & cleared from server.')
+            : (chargedCr > 0
+                ? `Video ready! -${chargedCr} Cr deducted.`
+                : 'Video ready! Click card to preview or download.'));
+        }
+        return true;
       } catch (err) {
         console.error('finalizeProjectClip error:', err);
-        showToast('Media completed, reload to refresh list');
+        showToast('Media completed, retrying save...');
+        return false;
       }
     }
 
@@ -5075,15 +5435,19 @@
           const clips = Array.isArray(pData.clips) ? pData.clips : [];
 
           const eligibleIds = [];
+          const refundableIds = new Set();
           const updatedClips = clips.map(c => {
             if (!idSet.has(c.id)) return c;
             if (c.status === 'completed' || c.refunded === true) return c;
             const clipCost = Math.max(0, Number(c.cost || 0));
+            const isOnCompleteUncharged = c.billingMode === 'on_complete' && c.charged !== true;
+            const needsRefund = clipCost > 0 && !isOnCompleteUncharged;
             const okState = isRetryPending
-              ? (c.refundPending === true && clipCost > 0)
-              : (c.status === 'processing' || (c.refundPending === true && clipCost > 0));
+              ? (c.refundPending === true && needsRefund)
+              : (c.status === 'processing' || (c.refundPending === true && needsRefund));
             if (!okState) return c;
             eligibleIds.push(c.id);
+            if (needsRefund) refundableIds.add(c.id);
             const nextStatus = isRetryPending ? (c.status || 'failed') : finalStatus;
             const nextMsg = isRetryPending ? (c.errorMessage || errorMessage) : errorMessage;
             return {
@@ -5091,8 +5455,8 @@
               status: nextStatus,
               errorMessage: nextMsg,
               refunded: false,
-              refundPending: clipCost > 0,
-              refundToken: clipCost > 0 ? refundToken : '',
+              refundPending: needsRefund,
+              refundToken: needsRefund ? refundToken : '',
               refundAttemptedAt: Date.now()
             };
           });
@@ -5100,8 +5464,8 @@
           if (!eligibleIds.length) return;
           await withTimeout(projRef.update({ clips: updatedClips, updatedAtMs: Date.now() }), 12000, 'ক্লিপ স্ট্যাটাস আপডেট');
 
-          // Optimistic cross-device lock check: only credit clips whose refundToken still matches ours!
-          const paidEligible = updatedClips.filter(c => eligibleIds.includes(c.id) && Math.max(0, Number(c.cost || 0)) > 0);
+          // Optimistic cross-device lock check: refund ONLY legacy pre-deducted clips!
+          const paidEligible = updatedClips.filter(c => refundableIds.has(c.id));
           if (paidEligible.length > 0) {
             const verifySnap = await withTimeout(projRef.get(), 10000, 'রিফান্ড লক যাচাই');
             if (verifySnap.exists) {
@@ -5183,9 +5547,9 @@
       } else if (creditFailed) {
         showToast(`রিফান্ড পেন্ডিং রয়েছে — কার্ডের "Retry" বাটনে ক্লিক করুন বা পেজ রিলোড করুন।`);
       } else if (isCancel) {
-        showToast('প্রসেস বন্ধ করা হয়েছে।');
+        showToast('প্রসেস বন্ধ করা হয়েছে • কোনো ক্রেডিট কাটা হয়নি।');
       } else {
-        showToast(`Error: ${errorMessage}`);
+        showToast(`Failed · 0 Cr deducted (${errorMessage})`);
       }
       return refundedCredits;
     }
@@ -5607,6 +5971,8 @@
       isGeneratingSubmit = false;
       isStoppingGeneration = false;
       isRetryingPendingRefunds = false;
+      isRetryingPendingCharges = false;
+      chargingClipIds.clear();
       updateGenerateButtonState();
       if (workspaceRenderRaf) { cancelAnimationFrame(workspaceRenderRaf); workspaceRenderRaf = null; }
       if (currentSessionUser) {
@@ -5620,6 +5986,13 @@
       if (userDocUnsubscribe) userDocUnsubscribe();
       if (projectsUnsubscribe) projectsUnsubscribe();
       if (modelsUnsubscribe) modelsUnsubscribe();
+      if (modelControlsUnsubscribe) modelControlsUnsubscribe();
+      if (resellerPkgUnsubscribe) resellerPkgUnsubscribe();
+      modelsUnsubscribe = null;
+      modelControlsUnsubscribe = null;
+      resellerPkgUnsubscribe = null;
+      allRawModels = [];
+      modelControlsMap = {};
       localStorage.removeItem('flow_active_uid');
       currentSessionUser = null;
       activeProjectId = null;
