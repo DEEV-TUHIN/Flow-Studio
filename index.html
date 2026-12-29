@@ -1259,7 +1259,7 @@
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
     const DEFAULT_SERVER_VIDEO_MODEL = 'Veo 3.1 - Lite [Lower Priority]';
-    const APP_VERSION = '2026.12.29.v17';
+    const APP_VERSION = '2026.12.29.v18';
     const refundingClipIds = new Set();
     const chargingClipIds = new Set();
     let validityTickInterval = null;
@@ -3643,6 +3643,18 @@
         return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
       });
 
+      const homeSig = sorted.map(p => {
+        const cls = p.clips || [];
+        const rc = cls.find(c => c.status === 'completed' && getClipMediaUrl(c));
+        const lc = cls[0];
+        return `${p.id}|${p.title || ''}|${cls.length}|${rc ? rc.id + ':' + (rc.serverDeleted ? 1 : 0) + ':' + (rc.posterUrl ? rc.posterUrl.length : 0) : ''}|${lc ? lc.prompt || '' : ''}|${p.updatedAtMs || 0}`;
+      }).join('||') + '|' + state.sortBy;
+      if (homeSig === _lastHomeGridSig && grid.children.length > 0) {
+        hydrateLocalVideoElements(grid);
+        return;
+      }
+      _lastHomeGridSig = homeSig;
+
       if (sorted.length === 0) {
         grid.innerHTML = `
           <div onclick="createNewProject()" class="group relative h-[220px] rounded-[22px] bg-[#121215] border border-dashed border-[#2c2c34] hover:border-white/35 flex flex-col items-center justify-center gap-2 cursor-pointer transition">
@@ -3671,7 +3683,7 @@
         const previewHtml = readyClip
           ? (isImageClip(readyClip)
               ? `<img src="${readyUrl}" loading="lazy" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300" alt="Generated image" />`
-              : `<video data-local-vid-id="${escHtml(readyClip.id)}" data-server-deleted="${homeVidIsLocalOnly ? '1' : '0'}" ${homeVidSrcAttr} ${homeVidPosterAttr} preload="none" muted loop playsinline onmouseover="if(this.src)this.play().catch(()=>{})" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`)
+              : `<video data-local-vid-id="${escHtml(readyClip.id)}" data-server-deleted="${homeVidIsLocalOnly ? '1' : '0'}" ${homeVidSrcAttr} ${homeVidPosterAttr} preload="metadata" muted loop playsinline webkit-playsinline onmouseover="if(this.src){this.muted=true;this.play().catch(()=>{});}" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`)
           : (latestClip && latestClip.refImage
               ? `<img src="${latestClip.refImage}" class="w-full h-full object-cover opacity-60" alt="Frame" />`
               : `<div class="w-full h-full bg-gradient-to-br from-[#121926] via-[#131418] to-[#0a0a0c] flex items-center justify-center">
@@ -3718,6 +3730,7 @@
       if (query) clips = clips.filter(c => (c.prompt || '').toLowerCase().includes(query));
 
       if (clips.length === 0) {
+        _lastWsGridSig = '';
         emptyState.classList.remove('hidden');
         grid.classList.add('hidden');
         grid.innerHTML = '';
@@ -3726,6 +3739,15 @@
 
       emptyState.classList.add('hidden');
       grid.classList.remove('hidden');
+
+      const wsSig = `${activeProjectId || ''}|${state.sidebarTab || ''}|${query}|` + clips.map(c =>
+        `${c.id}:${c.status}:${c.progress || 0}:${c.liked ? 1 : 0}:${c.serverDeleted ? 1 : 0}:${c.charged ? 1 : 0}:${c.chargePending ? 1 : 0}:${c.refunded ? 1 : 0}:${c.refundPending ? 1 : 0}:${(getClipMediaUrl(c) || '').length}:${c.posterUrl ? c.posterUrl.length : 0}:${(c.errorMessage || '').length}`
+      ).join('||');
+      if (wsSig === _lastWsGridSig && grid.children.length > 0) {
+        hydrateLocalVideoElements(grid);
+        return;
+      }
+      _lastWsGridSig = wsSig;
 
       grid.innerHTML = clips.map(c => {
         const isImg = isImageClip(c) || c.mode === 'image';
@@ -3746,7 +3768,7 @@
           const wsVidPosterAttr = (!isImg && c.posterUrl) ? `poster="${c.posterUrl}"` : '';
           const mediaHtml = isImg
             ? `<img src="${mediaUrl}" loading="lazy" alt="${escHtml(c.prompt)}" class="w-full h-full object-cover" />`
-            : `<video data-local-vid-id="${escHtml(c.id)}" data-server-deleted="${wsVidIsLocalOnly ? '1' : '0'}" ${wsVidSrcAttr} ${wsVidPosterAttr} muted loop autoplay playsinline preload="metadata" class="w-full h-full object-cover"></video>`;
+            : `<video data-local-vid-id="${escHtml(c.id)}" data-server-deleted="${wsVidIsLocalOnly ? '1' : '0'}" ${wsVidSrcAttr} ${wsVidPosterAttr} muted loop autoplay playsinline webkit-playsinline preload="auto" class="w-full h-full object-cover"></video>`;
           const dlMenuHtml = isImg
             ? `<button type="button" onclick="downloadClipById('${c.id}', 'png', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Download Image</span><span class="text-[10px] text-blue-300 font-semibold">PNG</span></button>
                <button type="button" onclick="downloadClipById('${c.id}', 'jpg', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Compressed</span><span class="text-[10px] text-blue-300 font-semibold">JPG</span></button>`
@@ -3769,6 +3791,11 @@
                 <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/30"></div>
                 <div data-vid-missing-badge="${escHtml(c.id)}" class="hidden absolute inset-0 flex items-center justify-center p-4 text-center bg-black/55 backdrop-blur-[2px]">
                   <span class="px-3 py-1.5 rounded-full bg-zinc-900/90 border border-white/15 text-[10.5px] text-neutral-300">Saved on generating device only</span>
+                </div>
+                <div data-vid-play-badge="${escHtml(c.id)}" class="hidden absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <span class="w-11 h-11 rounded-full bg-black/65 border border-white/30 backdrop-blur-md flex items-center justify-center text-white shadow-xl">
+                    <svg class="w-5 h-5 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                  </span>
                 </div>
               </div>
 
@@ -3960,7 +3987,8 @@
       try { srcBlob = await getFullVideoBlob(clipId); } catch (e) {}
       if (srcBlob && srcBlob.size > 1000) {
         try {
-          const dlObjUrl = URL.createObjectURL(srcBlob);
+          const typedDlBlob = (await normalizeVideoBlobMime(srcBlob, url)) || srcBlob;
+          const dlObjUrl = URL.createObjectURL(typedDlBlob);
           const a = document.createElement('a');
           a.href = dlObjUrl;
           a.download = fileName;
@@ -4248,6 +4276,8 @@
     const projectWriteQueues = new Map();
     const localBlobUrlCache = new Map();
     const localVideoBlobUrlCache = new Map();
+    let _lastHomeGridSig = '';
+    let _lastWsGridSig = '';
 
     function withProjectWriteLock(projId, taskFn) {
       const prev = projectWriteQueues.get(projId) || Promise.resolve();
@@ -4259,7 +4289,20 @@
     function openMediaIdb() {
       return new Promise((resolve, reject) => {
         if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
-        const req = indexedDB.open(MEDIA_IDB_NAME, MEDIA_IDB_VERSION);
+        let settled = false;
+        const done = (fn, val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(tid);
+          fn(val);
+        };
+        const tid = setTimeout(() => done(reject, new Error('IndexedDB open timeout')), 6000);
+        let req;
+        try {
+          req = indexedDB.open(MEDIA_IDB_NAME, MEDIA_IDB_VERSION);
+        } catch (err) {
+          return done(reject, err);
+        }
         req.onupgradeneeded = () => {
           const idb = req.result;
           if (!idb.objectStoreNames.contains(MEDIA_IDB_STORE)) {
@@ -4269,18 +4312,58 @@
             idb.createObjectStore(MEDIA_VIDEO_STORE);
           }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error || new Error('IDB open error'));
+        req.onblocked = () => {
+          console.warn('IndexedDB upgrade blocked by another open tab — close older tabs.');
+          done(reject, new Error('IndexedDB upgrade blocked'));
+        };
+        req.onsuccess = () => {
+          const idb = req.result;
+          try { idb.onversionchange = () => { try { idb.close(); } catch (e) {} }; } catch (e) {}
+          done(resolve, idb);
+        };
+        req.onerror = () => done(reject, req.error || new Error('IDB open error'));
       });
+    }
+
+    async function normalizeVideoBlobMime(rawBlob, hintUrl = '') {
+      if (!rawBlob) return null;
+      let blob = rawBlob;
+      if (rawBlob instanceof ArrayBuffer || ArrayBuffer.isView(rawBlob)) {
+        blob = new Blob([rawBlob], { type: 'video/mp4' });
+      } else if (!(rawBlob instanceof Blob)) {
+        return null;
+      }
+      if (blob.size < 1000) return null;
+      if (blob.type && blob.type.startsWith('video/') && blob.type !== 'video/octet-stream') {
+        return blob;
+      }
+      let mime = 'video/mp4';
+      const lowerHint = String(hintUrl || '').split('?')[0].toLowerCase();
+      if (lowerHint.endsWith('.webm')) mime = 'video/webm';
+      else if (lowerHint.endsWith('.mov')) mime = 'video/quicktime';
+      try {
+        const hdr = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+        if (hdr.length >= 4 && hdr[0] === 0x1A && hdr[1] === 0x45 && hdr[2] === 0xDF && hdr[3] === 0xA3) {
+          mime = 'video/webm';
+        } else if (hdr.length >= 8 && hdr[4] === 0x66 && hdr[5] === 0x74 && hdr[6] === 0x79 && hdr[7] === 0x70) {
+          mime = 'video/mp4';
+        } else if (hdr.length >= 1 && (hdr[0] === 0x3C || hdr[0] === 0x7B)) {
+          // Starts with '<' (HTML/XML) or '{' (JSON error page), NOT a valid video!
+          return null;
+        }
+      } catch (e) {}
+      return new Blob([blob], { type: mime });
     }
 
     async function saveFullVideoBlob(clipId, blob) {
       try {
         if (!clipId || !blob) return false;
+        const typedBlob = await normalizeVideoBlobMime(blob);
+        if (!typedBlob) return false;
         const idb = await openMediaIdb();
         await new Promise((resolve, reject) => {
           const tx = idb.transaction(MEDIA_VIDEO_STORE, 'readwrite');
-          tx.objectStore(MEDIA_VIDEO_STORE).put(blob, clipId);
+          tx.objectStore(MEDIA_VIDEO_STORE).put(typedBlob, clipId);
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => reject(tx.error);
           tx.onabort = () => reject(tx.error || new Error('IDB video write aborted'));
@@ -4304,7 +4387,7 @@
           r.onerror = () => reject(r.error);
         });
         try { idb.close(); } catch (e) {}
-        return blob;
+        return await normalizeVideoBlobMime(blob);
       } catch (e) {
         return null;
       }
@@ -4395,25 +4478,82 @@
       });
     }
 
+    function bindVideoCardHandlers(el, scope, clipId) {
+      if (!el || el.dataset.vidBound === '1') return;
+      el.dataset.vidBound = '1';
+      el.addEventListener('playing', () => {
+        const pb = scope.querySelector(`[data-vid-play-badge="${clipId}"]`);
+        const mb = scope.querySelector(`[data-vid-missing-badge="${clipId}"]`);
+        if (pb) pb.classList.add('hidden');
+        if (mb) mb.classList.add('hidden');
+      });
+      el.addEventListener('error', () => {
+        console.warn('[VideoCard] playback error for', clipId, el.error ? el.error.code : 'unknown');
+        const mb = scope.querySelector(`[data-vid-missing-badge="${clipId}"]`);
+        const pb = scope.querySelector(`[data-vid-play-badge="${clipId}"]`);
+        if (pb) pb.classList.add('hidden');
+        if (mb) {
+          const span = mb.querySelector('span');
+          if (span) {
+            span.textContent = el.getAttribute('data-server-deleted') === '1'
+              ? 'Video unavailable on this device'
+              : 'Video expired on server';
+          }
+          mb.classList.remove('hidden');
+        }
+      });
+    }
+
     function hydrateLocalVideoElements(rootEl) {
       const scope = rootEl || document;
       const vids = Array.from(scope.querySelectorAll('video[data-local-vid-id]'));
       vids.forEach(async (el) => {
         const clipId = el.getAttribute('data-local-vid-id') || '';
         if (!clipId) return;
+        bindVideoCardHandlers(el, scope, clipId);
         const isServerDeleted = el.getAttribute('data-server-deleted') === '1';
+        const isEditorMain = el.id === 'editor-video-el';
+        const wantAutoplay = el.hasAttribute('autoplay');
+        if (!isEditorMain) {
+          el.muted = true;
+          el.defaultMuted = true;
+          el.setAttribute('muted', '');
+        }
+        el.playsInline = true;
+        el.setAttribute('playsinline', '');
+        el.setAttribute('webkit-playsinline', '');
+
         const blobUrl = await getOrHydrateVideoBlobUrl(clipId);
         if (!el.isConnected) return;
+        const missingBadge = scope.querySelector(`[data-vid-missing-badge="${clipId}"]`);
+        const playBadge = scope.querySelector(`[data-vid-play-badge="${clipId}"]`);
+
         if (blobUrl) {
-          if (el.getAttribute('src') !== blobUrl) {
+          const srcChanged = el.getAttribute('src') !== blobUrl;
+          if (srcChanged) {
+            el.preload = 'auto';
             el.src = blobUrl;
-            if (el.hasAttribute('autoplay')) el.play().catch(() => {});
+            try { el.load(); } catch (e) {}
           }
-          const badge = scope.querySelector(`[data-vid-missing-badge="${clipId}"]`);
-          if (badge) badge.classList.add('hidden');
+          if (missingBadge) missingBadge.classList.add('hidden');
+          if (wantAutoplay && !isEditorMain) {
+            const p = el.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(() => {
+                if (playBadge && el.paused) playBadge.classList.remove('hidden');
+              });
+            }
+          }
         } else if (isServerDeleted) {
-          const badge = scope.querySelector(`[data-vid-missing-badge="${clipId}"]`);
-          if (badge) badge.classList.remove('hidden');
+          if (playBadge) playBadge.classList.add('hidden');
+          if (missingBadge) missingBadge.classList.remove('hidden');
+        } else if (wantAutoplay && !isEditorMain && el.getAttribute('src')) {
+          const p = el.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              if (playBadge && el.paused) playBadge.classList.remove('hidden');
+            });
+          }
         }
       });
     }
@@ -5522,15 +5662,16 @@
             }
           }
         } else if (mediaUrl && !mediaUrl.startsWith('data:') && !mediaUrl.startsWith('blob:') && !mediaUrl.startsWith('local:')) {
-          // METHOD 1 (Video): Fetch full MP4 into browser IndexedDB, verify read-back, capture poster, then ACK VPS to delete immediately!
+          // METHOD 1 (Video): Fetch full MP4, validate magic bytes & force video/mp4 MIME, save to IndexedDB, verify, then ACK VPS!
           let fetchedVidBlob = null;
           for (let t = 0; t < 3 && !fetchedVidBlob; t++) {
             try {
               const r = await fetchWithTimeout(mediaUrl, { cache: 'no-store' }, 45000);
               if (r.ok) {
-                const b = await r.blob();
-                if (b && b.size > 10000 && (!b.type || b.type.startsWith('video/') || b.type === 'application/octet-stream')) {
-                  fetchedVidBlob = b;
+                const rawB = await r.blob();
+                if (rawB && rawB.size > 10000 && (!rawB.type || rawB.type.startsWith('video/') || rawB.type === 'application/octet-stream')) {
+                  const normalized = await normalizeVideoBlobMime(rawB, mediaUrl);
+                  if (normalized && normalized.size > 10000) fetchedVidBlob = normalized;
                 }
               }
             } catch (e) {}
@@ -5544,9 +5685,9 @@
                 try {
                   const prevUrl = localVideoBlobUrlCache.get(clipId);
                   if (prevUrl) { try { URL.revokeObjectURL(prevUrl); } catch (e) {} }
-                  localVideoBlobUrlCache.set(clipId, URL.createObjectURL(fetchedVidBlob));
+                  localVideoBlobUrlCache.set(clipId, URL.createObjectURL(verifyBlob));
                 } catch (e) {}
-                videoPosterUrl = await extractVideoPosterDataUrl(fetchedVidBlob, 480, 0.65);
+                videoPosterUrl = await extractVideoPosterDataUrl(verifyBlob, 480, 0.65);
                 canAckServerDelete = Boolean(workerBase && jobId);
               }
             }
@@ -5893,8 +6034,8 @@
       const vClass = clip.ratio === '9:16'
         ? 'h-[52vh] w-auto max-w-full rounded-xl'
         : 'w-full max-h-[54vh] aspect-video';
-      stage.innerHTML = `<video id="editor-video-el" data-local-vid-id="${escHtml(clip.id)}" data-server-deleted="${edVidLocalOnly ? '1' : '0'}" ${edVidSrc ? `src="${edVidSrc}"` : ''} ${clip.posterUrl ? `poster="${clip.posterUrl}"` : ''} ${editorLoopEnabled ? 'loop' : ''} playsinline autoplay class="${vClass} object-contain bg-black"></video>
-        <div id="editor-vid-missing-note" class="hidden absolute inset-0 bg-black/80 flex items-center justify-center p-6 text-center text-xs text-neutral-200 leading-relaxed">
+      stage.innerHTML = `<video id="editor-video-el" onclick="toggleEditorPlayback()" data-local-vid-id="${escHtml(clip.id)}" data-server-deleted="${edVidLocalOnly ? '1' : '0'}" ${edVidSrc ? `src="${edVidSrc}"` : ''} ${clip.posterUrl ? `poster="${clip.posterUrl}"` : ''} ${editorLoopEnabled ? 'loop' : ''} playsinline webkit-playsinline preload="auto" autoplay class="${vClass} object-contain bg-black cursor-pointer"></video>
+        <div id="editor-vid-missing-note" class="hidden absolute inset-0 bg-black/85 flex items-center justify-center p-6 text-center text-xs text-neutral-200 leading-relaxed">
           এই ভিডিওটি VPS সার্ভার থেকে অটো-ডিলিট করা হয়েছে। এটি শুধুমাত্র যে ব্রাউজার/ডিভাইসে তৈরি হয়েছিল সেখানে সংরক্ষিত আছে।
         </div>`;
 
@@ -5929,13 +6070,38 @@
          </div>`
       ).join('');
 
+      const tryStartEditorPlay = () => {
+        if (!vid || activeEditorClipId !== clip.id) return;
+        vid.playsInline = true;
+        const p = vid.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            vid.muted = true;
+            const vIcon = document.getElementById('editor-vol-icon');
+            if (vIcon) vIcon.innerHTML = '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M23 9l-6 6M17 9l6 6"/>';
+            vid.play().catch(() => {});
+          });
+        }
+      };
+
+      vid.onerror = () => {
+        const mn = document.getElementById('editor-vid-missing-note');
+        if (mn) {
+          mn.textContent = edVidLocalOnly
+            ? 'এই ভিডিওটি এই ডিভাইসে প্লে করা যাচ্ছে না (ফাইলটি অন্য ডিভাইসে সেভ আছে বা ফরম্যাট সাপোর্টেড নয়)।'
+            : 'এই ভিডিওটি VPS সার্ভার থেকে মুছে গেছে অথবা প্লে করা যাচ্ছে না।';
+          mn.classList.remove('hidden');
+        }
+      };
+
       document.getElementById('video-editor-modal').classList.remove('hidden');
       if (!edLocalVid && edVidLocalOnly) {
         getOrHydrateVideoBlobUrl(clip.id).then(bUrl => {
           if (activeEditorClipId !== clip.id) return;
           if (bUrl) {
             vid.src = bUrl;
-            vid.play().catch(() => {});
+            try { vid.load(); } catch (e) {}
+            tryStartEditorPlay();
             hydrateLocalVideoElements(document.getElementById('video-editor-modal'));
           } else {
             const mn = document.getElementById('editor-vid-missing-note');
@@ -5944,7 +6110,10 @@
         });
       } else {
         hydrateLocalVideoElements(document.getElementById('video-editor-modal'));
-        if (vid.src) vid.play().catch(() => {});
+        if (vid.src) {
+          try { vid.load(); } catch (e) {}
+          tryStartEditorPlay();
+        }
       }
     }
 
@@ -6284,6 +6453,8 @@
       localStorage.removeItem('flow_active_uid');
       currentSessionUser = null;
       activeProjectId = null;
+      _lastHomeGridSig = '';
+      _lastWsGridSig = '';
       mainStudio.classList.add('hidden');
       authScreen.classList.remove('hidden');
       document.body.style.overflowY = 'auto';
