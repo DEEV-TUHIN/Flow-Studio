@@ -1259,7 +1259,7 @@
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
     const DEFAULT_SERVER_VIDEO_MODEL = 'Veo 3.1 - Lite [Lower Priority]';
-    const APP_VERSION = '2026.12.28.v16';
+    const APP_VERSION = '2026.12.29.v17';
     const refundingClipIds = new Set();
     const chargingClipIds = new Set();
     let validityTickInterval = null;
@@ -3586,6 +3586,7 @@
       if (proj && Array.isArray(proj.clips)) {
         for (const c of proj.clips) {
           if (isImageClip(c)) deleteFullImageBlob(c.id);
+          else deleteFullVideoBlob(c.id);
         }
       }
       if (activeProjectId === projId) switchView('home');
@@ -3661,10 +3662,16 @@
         const countText = clips.length === 1 ? '1 item' : `${clips.length} items`;
         const dateStr = proj.updatedAtMs ? new Date(proj.updatedAtMs).toLocaleDateString() : 'Today';
 
+        const homeLocalVidUrl = readyClip && !isImageClip(readyClip) ? (localVideoBlobUrlCache.get(readyClip.id) || '') : '';
+        const homeVidIsLocalOnly = Boolean(readyClip && !isImageClip(readyClip) && (readyClip.serverDeleted || String(readyUrl).startsWith('local:')));
+        const homeVidSrcAttr = homeLocalVidUrl
+          ? `src="${homeLocalVidUrl}"`
+          : (homeVidIsLocalOnly ? '' : `src="${readyUrl}"`);
+        const homeVidPosterAttr = (readyClip && readyClip.posterUrl) ? `poster="${readyClip.posterUrl}"` : '';
         const previewHtml = readyClip
           ? (isImageClip(readyClip)
               ? `<img src="${readyUrl}" loading="lazy" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300" alt="Generated image" />`
-              : `<video src="${readyUrl}" preload="none" muted loop playsinline onmouseover="this.play().catch(()=>{})" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`)
+              : `<video data-local-vid-id="${escHtml(readyClip.id)}" data-server-deleted="${homeVidIsLocalOnly ? '1' : '0'}" ${homeVidSrcAttr} ${homeVidPosterAttr} preload="none" muted loop playsinline onmouseover="if(this.src)this.play().catch(()=>{})" onmouseout="this.pause()" class="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"></video>`)
           : (latestClip && latestClip.refImage
               ? `<img src="${latestClip.refImage}" class="w-full h-full object-cover opacity-60" alt="Frame" />`
               : `<div class="w-full h-full bg-gradient-to-br from-[#121926] via-[#131418] to-[#0a0a0c] flex items-center justify-center">
@@ -3692,6 +3699,7 @@
           </div>
         `;
       }).join('');
+      hydrateLocalVideoElements(grid);
       renderIcons();
     }
 
@@ -3730,9 +3738,15 @@
         // 1. COMPLETED CARD (Image OR Video)
         if (c.status === 'completed' && mediaUrl) {
           const heartCls = c.liked ? 'fill-rose-500 stroke-rose-500' : 'fill-none stroke-current';
+          const wsLocalVidUrl = !isImg ? (localVideoBlobUrlCache.get(c.id) || '') : '';
+          const wsVidIsLocalOnly = Boolean(!isImg && (c.serverDeleted || String(mediaUrl).startsWith('local:')));
+          const wsVidSrcAttr = wsLocalVidUrl
+            ? `src="${wsLocalVidUrl}"`
+            : (wsVidIsLocalOnly ? '' : `src="${mediaUrl}"`);
+          const wsVidPosterAttr = (!isImg && c.posterUrl) ? `poster="${c.posterUrl}"` : '';
           const mediaHtml = isImg
             ? `<img src="${mediaUrl}" loading="lazy" alt="${escHtml(c.prompt)}" class="w-full h-full object-cover" />`
-            : `<video src="${mediaUrl}" muted loop autoplay playsinline preload="metadata" class="w-full h-full object-cover"></video>`;
+            : `<video data-local-vid-id="${escHtml(c.id)}" data-server-deleted="${wsVidIsLocalOnly ? '1' : '0'}" ${wsVidSrcAttr} ${wsVidPosterAttr} muted loop autoplay playsinline preload="metadata" class="w-full h-full object-cover"></video>`;
           const dlMenuHtml = isImg
             ? `<button type="button" onclick="downloadClipById('${c.id}', 'png', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Download Image</span><span class="text-[10px] text-blue-300 font-semibold">PNG</span></button>
                <button type="button" onclick="downloadClipById('${c.id}', 'jpg', 'image')" class="w-full text-left px-3 py-1.5 rounded-xl hover:bg-blue-500/20 text-xs text-white flex justify-between"><span>Compressed</span><span class="text-[10px] text-blue-300 font-semibold">JPG</span></button>`
@@ -3753,6 +3767,9 @@
               <div class="absolute inset-0 rounded-[21px] overflow-hidden pointer-events-none">
                 ${mediaHtml}
                 <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/30"></div>
+                <div data-vid-missing-badge="${escHtml(c.id)}" class="hidden absolute inset-0 flex items-center justify-center p-4 text-center bg-black/55 backdrop-blur-[2px]">
+                  <span class="px-3 py-1.5 rounded-full bg-zinc-900/90 border border-white/15 text-[10.5px] text-neutral-300">Saved on generating device only</span>
+                </div>
               </div>
 
               <!-- Top-Left Floating Dark Pill -->
@@ -3879,6 +3896,7 @@
           </div>
         `;
       }).join('');
+      hydrateLocalVideoElements(grid);
       renderIcons();
     }
 
@@ -3933,12 +3951,40 @@
       setTimeout(() => { try { dlFrame.remove(); } catch (e) {} }, 30000);
     }
 
-    function downloadClipMp4(url, clipId, resLabel) {
+    async function downloadClipMp4(url, clipId, resLabel) {
       document.querySelectorAll('.dl-res-menu').forEach(m => m.classList.add('hidden'));
-      if (!url) return;
       const fileName = `GoogleFlow_${clipId}_${resLabel}.mp4`;
-      showToast(`Starting instant ${resLabel} MP4 download...`);
 
+      // 1. Prefer full MP4 saved locally in IndexedDB (works after VPS instant auto-delete!)
+      let srcBlob = null;
+      try { srcBlob = await getFullVideoBlob(clipId); } catch (e) {}
+      if (srcBlob && srcBlob.size > 1000) {
+        try {
+          const dlObjUrl = URL.createObjectURL(srcBlob);
+          const a = document.createElement('a');
+          a.href = dlObjUrl;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => { try { URL.revokeObjectURL(dlObjUrl); } catch (e) {} }, 10000);
+          showToast(`${resLabel} MP4 downloaded from device!`);
+          return;
+        } catch (e) {}
+      }
+
+      // Check if clip was already removed from VPS server
+      let clipObj = null;
+      for (const p of customerProjects) {
+        const hit = (p.clips || []).find(c => c.id === clipId);
+        if (hit) { clipObj = hit; break; }
+      }
+      if (!url || String(url).startsWith('local:') || (clipObj && clipObj.serverDeleted === true)) {
+        showToast('এই ভিডিওটি সার্ভার থেকে ডিলিট করা হয়েছে — এটি শুধু যে ব্রাউজার/ডিভাইসে তৈরি হয়েছে সেখানে পাওয়া যাবে।');
+        return;
+      }
+
+      showToast(`Starting instant ${resLabel} MP4 download...`);
       if (url.startsWith('blob:') || url.startsWith('data:')) {
         const a = document.createElement('a');
         a.href = url;
@@ -3990,7 +4036,8 @@
         const clips = (snap.data().clips || []).filter(c => c.id !== clipId);
         await db.collection('flow_projects').doc(projId).update({ clips, updatedAtMs: Date.now() });
       });
-      await deleteFullImageBlob(clipId);
+      if (isImageClip(target)) await deleteFullImageBlob(clipId);
+      else await deleteFullVideoBlob(clipId);
       showToast(isImageClip(target) ? 'Image deleted' : 'Clip deleted');
     }
 
@@ -4193,11 +4240,14 @@
       renderPromptAttachments();
     }
 
-    /* ================= INDEXEDDB FULL-RES IMAGE CACHE & PROJECT WRITE MUTEX ================= */
+    /* ================= INDEXEDDB FULL-RES IMAGE & VIDEO CACHE (METHOD 1) ================= */
     const MEDIA_IDB_NAME = 'flow_ultra_media_v1';
     const MEDIA_IDB_STORE = 'images';
+    const MEDIA_VIDEO_STORE = 'videos';
+    const MEDIA_IDB_VERSION = 2;
     const projectWriteQueues = new Map();
     const localBlobUrlCache = new Map();
+    const localVideoBlobUrlCache = new Map();
 
     function withProjectWriteLock(projId, taskFn) {
       const prev = projectWriteQueues.get(projId) || Promise.resolve();
@@ -4209,15 +4259,162 @@
     function openMediaIdb() {
       return new Promise((resolve, reject) => {
         if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
-        const req = indexedDB.open(MEDIA_IDB_NAME, 1);
+        const req = indexedDB.open(MEDIA_IDB_NAME, MEDIA_IDB_VERSION);
         req.onupgradeneeded = () => {
           const idb = req.result;
           if (!idb.objectStoreNames.contains(MEDIA_IDB_STORE)) {
             idb.createObjectStore(MEDIA_IDB_STORE);
           }
+          if (!idb.objectStoreNames.contains(MEDIA_VIDEO_STORE)) {
+            idb.createObjectStore(MEDIA_VIDEO_STORE);
+          }
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error || new Error('IDB open error'));
+      });
+    }
+
+    async function saveFullVideoBlob(clipId, blob) {
+      try {
+        if (!clipId || !blob) return false;
+        const idb = await openMediaIdb();
+        await new Promise((resolve, reject) => {
+          const tx = idb.transaction(MEDIA_VIDEO_STORE, 'readwrite');
+          tx.objectStore(MEDIA_VIDEO_STORE).put(blob, clipId);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error('IDB video write aborted'));
+        });
+        try { idb.close(); } catch (e) {}
+        return true;
+      } catch (e) {
+        console.warn('saveFullVideoBlob error:', e);
+        return false;
+      }
+    }
+
+    async function getFullVideoBlob(clipId) {
+      try {
+        if (!clipId) return null;
+        const idb = await openMediaIdb();
+        const blob = await new Promise((resolve, reject) => {
+          const tx = idb.transaction(MEDIA_VIDEO_STORE, 'readonly');
+          const r = tx.objectStore(MEDIA_VIDEO_STORE).get(clipId);
+          r.onsuccess = () => resolve(r.result || null);
+          r.onerror = () => reject(r.error);
+        });
+        try { idb.close(); } catch (e) {}
+        return blob;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function deleteFullVideoBlob(clipId) {
+      try {
+        const u = localVideoBlobUrlCache.get(clipId);
+        if (u) { try { URL.revokeObjectURL(u); } catch (e) {} localVideoBlobUrlCache.delete(clipId); }
+        const idb = await openMediaIdb();
+        await new Promise((resolve) => {
+          const tx = idb.transaction(MEDIA_VIDEO_STORE, 'readwrite');
+          tx.objectStore(MEDIA_VIDEO_STORE).delete(clipId);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        });
+        try { idb.close(); } catch (e) {}
+      } catch (e) {}
+    }
+
+    async function getOrHydrateVideoBlobUrl(clipId) {
+      if (!clipId) return '';
+      const cached = localVideoBlobUrlCache.get(clipId);
+      if (cached) return cached;
+      const blob = await getFullVideoBlob(clipId);
+      if (!blob || blob.size < 1000) return '';
+      const objUrl = URL.createObjectURL(blob);
+      localVideoBlobUrlCache.set(clipId, objUrl);
+      return objUrl;
+    }
+
+    function extractVideoPosterDataUrl(blob, maxDim = 480, quality = 0.65) {
+      return new Promise((resolve) => {
+        let done = false;
+        let objUrl = '';
+        const vid = document.createElement('video');
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'auto';
+        const finish = (val) => {
+          if (done) return;
+          done = true;
+          clearTimeout(tid);
+          try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (e) {}
+          if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} }
+          resolve(val || '');
+        };
+        const tid = setTimeout(() => finish(''), 4000);
+        const capture = () => {
+          try {
+            const vw = vid.videoWidth || 0;
+            const vh = vid.videoHeight || 0;
+            if (vw < 8 || vh < 8) return finish('');
+            const scale = Math.min(1, maxDim / Math.max(vw, vh));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(vw * scale));
+            canvas.height = Math.max(1, Math.round(vh * scale));
+            canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
+            let dataUrl = '';
+            try {
+              dataUrl = canvas.toDataURL('image/webp', quality);
+              if (!dataUrl.startsWith('data:image/webp')) throw new Error('webp unsupported');
+            } catch (e) {
+              dataUrl = canvas.toDataURL('image/jpeg', quality);
+            }
+            finish(dataUrl.length <= 65000 ? dataUrl : '');
+          } catch (e) {
+            finish('');
+          }
+        };
+        vid.onerror = () => finish('');
+        vid.onseeked = capture;
+        vid.onloadeddata = () => {
+          try {
+            const target = Math.min(0.25, Math.max(0, (vid.duration || 0) * 0.1));
+            if (target > 0.02) vid.currentTime = target;
+            else capture();
+          } catch (e) {
+            capture();
+          }
+        };
+        try {
+          objUrl = URL.createObjectURL(blob);
+          vid.src = objUrl;
+        } catch (e) {
+          finish('');
+        }
+      });
+    }
+
+    function hydrateLocalVideoElements(rootEl) {
+      const scope = rootEl || document;
+      const vids = Array.from(scope.querySelectorAll('video[data-local-vid-id]'));
+      vids.forEach(async (el) => {
+        const clipId = el.getAttribute('data-local-vid-id') || '';
+        if (!clipId) return;
+        const isServerDeleted = el.getAttribute('data-server-deleted') === '1';
+        const blobUrl = await getOrHydrateVideoBlobUrl(clipId);
+        if (!el.isConnected) return;
+        if (blobUrl) {
+          if (el.getAttribute('src') !== blobUrl) {
+            el.src = blobUrl;
+            if (el.hasAttribute('autoplay')) el.play().catch(() => {});
+          }
+          const badge = scope.querySelector(`[data-vid-missing-badge="${clipId}"]`);
+          if (badge) badge.classList.add('hidden');
+        } else if (isServerDeleted) {
+          const badge = scope.querySelector(`[data-vid-missing-badge="${clipId}"]`);
+          if (badge) badge.classList.remove('hidden');
+        }
       });
     }
 
@@ -4344,12 +4541,32 @@
         const r = await fetchWithTimeout(`${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}/ack${qs}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ deleteFile: true, index: outputIndex || 0, receivedAt: Date.now() })
+          body: JSON.stringify({ deleteFile: true, mediaType: 'image', index: outputIndex || 0, receivedAt: Date.now() })
         }, 8000);
         return Boolean(r && r.ok);
       } catch (e) {
         return false;
       }
+    }
+
+    async function ackServerVideoDelete(workerBase, jobId, outputIndex = 0) {
+      if (!workerBase || !jobId) return false;
+      const params = new URLSearchParams();
+      params.set('media', 'video');
+      if (outputIndex > 0) params.set('index', String(outputIndex));
+      const url = `${workerBase}/api/v1/jobs/${encodeURIComponent(jobId)}/ack?${params.toString()}`;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const r = await fetchWithTimeout(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deleteFile: true, mediaType: 'video', index: outputIndex || 0, receivedAt: Date.now() })
+          }, 10000);
+          if (r && r.ok) return true;
+        } catch (e) {}
+        if (attempt < 2) await new Promise(res => setTimeout(res, 1800));
+      }
+      return false;
     }
 
     async function downloadClipById(clipId, extOrRes, mediaType = 'video') {
@@ -5274,6 +5491,7 @@
       try {
         // For generated images: pull full-res into browser IndexedDB, store crisp compact preview in project doc,
         // then ACK the VPS worker so the server deletes the file immediately to save disk space!
+        let videoPosterUrl = '';
         if (finalIsImg) {
           let fetchedBlob = null;
           const fetchTarget = (inlineDataUrl && inlineDataUrl.startsWith('data:image/')) ? inlineDataUrl : mediaUrl;
@@ -5300,6 +5518,36 @@
               if (fetchedBlob.size <= 75000) {
                 savedUrlToStore = await blobToDataUrl(fetchedBlob);
                 canAckServerDelete = Boolean(workerBase && jobId && !mediaUrl.startsWith('data:'));
+              }
+            }
+          }
+        } else if (mediaUrl && !mediaUrl.startsWith('data:') && !mediaUrl.startsWith('blob:') && !mediaUrl.startsWith('local:')) {
+          // METHOD 1 (Video): Fetch full MP4 into browser IndexedDB, verify read-back, capture poster, then ACK VPS to delete immediately!
+          let fetchedVidBlob = null;
+          for (let t = 0; t < 3 && !fetchedVidBlob; t++) {
+            try {
+              const r = await fetchWithTimeout(mediaUrl, { cache: 'no-store' }, 45000);
+              if (r.ok) {
+                const b = await r.blob();
+                if (b && b.size > 10000 && (!b.type || b.type.startsWith('video/') || b.type === 'application/octet-stream')) {
+                  fetchedVidBlob = b;
+                }
+              }
+            } catch (e) {}
+            if (!fetchedVidBlob && t < 2) await new Promise(res => setTimeout(res, 1200));
+          }
+          if (fetchedVidBlob) {
+            const savedOk = await saveFullVideoBlob(clipId, fetchedVidBlob);
+            if (savedOk) {
+              const verifyBlob = await getFullVideoBlob(clipId);
+              if (verifyBlob && verifyBlob.size === fetchedVidBlob.size) {
+                try {
+                  const prevUrl = localVideoBlobUrlCache.get(clipId);
+                  if (prevUrl) { try { URL.revokeObjectURL(prevUrl); } catch (e) {} }
+                  localVideoBlobUrlCache.set(clipId, URL.createObjectURL(fetchedVidBlob));
+                } catch (e) {}
+                videoPosterUrl = await extractVideoPosterDataUrl(fetchedVidBlob, 480, 0.65);
+                canAckServerDelete = Boolean(workerBase && jobId);
               }
             }
           }
@@ -5345,7 +5593,9 @@
                     status: 'completed',
                     progress: 100,
                     mediaType: 'video',
-                    videoUrl: urlVal,
+                    videoUrl: canAckServerDelete ? `local:${clipId}` : urlVal,
+                    posterUrl: videoPosterUrl || c.posterUrl || '',
+                    serverDeleted: canAckServerDelete,
                     chargePending: shouldChargeOnComplete ? true : Boolean(c.chargePending)
                   };
             });
@@ -5373,13 +5623,20 @@
         }
 
         if (skippedCancelled) {
-          if (finalIsImg && canAckServerDelete) ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
+          if (canAckServerDelete) {
+            if (finalIsImg) ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
+            else {
+              await deleteFullVideoBlob(clipId);
+              ackServerVideoDelete(workerBase, jobId || clipId, outputIndex);
+            }
+          }
           updateGenerateButtonState();
           return true;
         }
 
-        if (finalIsImg && canAckServerDelete) {
-          ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
+        if (canAckServerDelete) {
+          if (finalIsImg) ackServerImageDelete(workerBase, jobId || clipId, outputIndex);
+          else await ackServerVideoDelete(workerBase, jobId || clipId, outputIndex);
         }
 
         // Deduct video credits ONLY AFTER the completed video URL is safely saved in the project!
@@ -5397,9 +5654,13 @@
             ? (chargedCr > 0
                 ? `Image ready! -${chargedCr} Cr deducted & cleared from server.`
                 : 'Image ready! Saved to project & cleared from server.')
-            : (chargedCr > 0
-                ? `Video ready! -${chargedCr} Cr deducted.`
-                : 'Video ready! Click card to preview or download.'));
+            : (canAckServerDelete
+                ? (chargedCr > 0
+                    ? `Video ready! -${chargedCr} Cr deducted & cleared from server.`
+                    : 'Video ready! Saved to device & cleared from server.')
+                : (chargedCr > 0
+                    ? `Video ready! -${chargedCr} Cr deducted.`
+                    : 'Video ready! Click card to preview or download.')));
         }
         return true;
       } catch (err) {
@@ -5597,11 +5858,16 @@
       const isImg = isImageClip(clip);
       activeEditorClipId = clipId;
       document.getElementById('editor-prompt-title').textContent = clip.prompt || (isImg ? 'Generated Image' : 'Video Clip');
+      const edLocalVid = !isImg ? (localVideoBlobUrlCache.get(clip.id) || '') : '';
+      const edVidLocalOnly = Boolean(!isImg && (clip.serverDeleted || String(mediaUrl).startsWith('local:')));
+      const edVidSrc = edLocalVid || (edVidLocalOnly ? '' : mediaUrl);
       document.getElementById('editor-top-thumb-1').innerHTML = clip.refImage
         ? `<img src="${clip.refImage}" class="w-full h-full object-cover" alt="Ref" />`
         : (isImg
             ? `<img src="${mediaUrl}" class="w-full h-full object-cover" alt="Preview" />`
-            : `<video src="${mediaUrl}" muted class="w-full h-full object-cover"></video>`);
+            : (clip.posterUrl
+                ? `<img src="${clip.posterUrl}" class="w-full h-full object-cover" alt="Thumb" />`
+                : `<video data-local-vid-id="${escHtml(clip.id)}" data-server-deleted="${edVidLocalOnly ? '1' : '0'}" ${edVidSrc ? `src="${edVidSrc}"` : ''} muted class="w-full h-full object-cover"></video>`));
       document.getElementById('editor-top-thumb-2').textContent = isImg ? 'IMG' : (clip.resolution || '720p');
       const dlBtn = document.getElementById('editor-dl-btn');
       if (dlBtn) dlBtn.title = isImg ? 'Download Image' : 'Download MP4';
@@ -5627,7 +5893,10 @@
       const vClass = clip.ratio === '9:16'
         ? 'h-[52vh] w-auto max-w-full rounded-xl'
         : 'w-full max-h-[54vh] aspect-video';
-      stage.innerHTML = `<video id="editor-video-el" src="${mediaUrl}" ${editorLoopEnabled ? 'loop' : ''} playsinline autoplay class="${vClass} object-contain bg-black"></video>`;
+      stage.innerHTML = `<video id="editor-video-el" data-local-vid-id="${escHtml(clip.id)}" data-server-deleted="${edVidLocalOnly ? '1' : '0'}" ${edVidSrc ? `src="${edVidSrc}"` : ''} ${clip.posterUrl ? `poster="${clip.posterUrl}"` : ''} ${editorLoopEnabled ? 'loop' : ''} playsinline autoplay class="${vClass} object-contain bg-black"></video>
+        <div id="editor-vid-missing-note" class="hidden absolute inset-0 bg-black/80 flex items-center justify-center p-6 text-center text-xs text-neutral-200 leading-relaxed">
+          এই ভিডিওটি VPS সার্ভার থেকে অটো-ডিলিট করা হয়েছে। এটি শুধুমাত্র যে ব্রাউজার/ডিভাইসে তৈরি হয়েছিল সেখানে সংরক্ষিত আছে।
+        </div>`;
 
       const vid = document.getElementById('editor-video-el');
       const playhead = document.getElementById('editor-playhead');
@@ -5654,14 +5923,29 @@
       const strip = document.getElementById('editor-timeline-strip');
       strip.innerHTML = Array.from({ length: 6 }, () =>
         `<div class="h-full overflow-hidden border-r border-white/10 last:border-r-0">
-           ${clip.refImage
-             ? `<img src="${clip.refImage}" class="w-full h-full object-cover opacity-85" />`
-             : `<video src="${mediaUrl}" muted class="w-full h-full object-cover opacity-85"></video>`}
+           ${(clip.refImage || clip.posterUrl)
+             ? `<img src="${clip.refImage || clip.posterUrl}" class="w-full h-full object-cover opacity-85" />`
+             : `<video data-local-vid-id="${escHtml(clip.id)}" data-server-deleted="${edVidLocalOnly ? '1' : '0'}" ${edVidSrc ? `src="${edVidSrc}"` : ''} muted class="w-full h-full object-cover opacity-85"></video>`}
          </div>`
       ).join('');
 
       document.getElementById('video-editor-modal').classList.remove('hidden');
-      vid.play().catch(() => {});
+      if (!edLocalVid && edVidLocalOnly) {
+        getOrHydrateVideoBlobUrl(clip.id).then(bUrl => {
+          if (activeEditorClipId !== clip.id) return;
+          if (bUrl) {
+            vid.src = bUrl;
+            vid.play().catch(() => {});
+            hydrateLocalVideoElements(document.getElementById('video-editor-modal'));
+          } else {
+            const mn = document.getElementById('editor-vid-missing-note');
+            if (mn) mn.classList.remove('hidden');
+          }
+        });
+      } else {
+        hydrateLocalVideoElements(document.getElementById('video-editor-modal'));
+        if (vid.src) vid.play().catch(() => {});
+      }
     }
 
     function closeVideoEditor() {
