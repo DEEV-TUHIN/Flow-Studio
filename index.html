@@ -883,7 +883,7 @@
         </div>
 
         <!-- Hidden File Input -->
-        <input type="file" id="hidden-file-input" class="hidden" accept="image/*" multiple onchange="handleFileUploaded(event)" />
+        <input type="file" id="hidden-file-input" class="hidden" accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.bmp,.avif,.heic,.heif" multiple onchange="handleFileUploaded(event)" />
       </div>
     </div>
 
@@ -1259,7 +1259,7 @@
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
     const DEFAULT_SERVER_VIDEO_MODEL = 'Veo 3.1 - Lite [Lower Priority]';
-    const APP_VERSION = '2026.12.29.v18';
+    const APP_VERSION = '2026.12.30.v19';
     const refundingClipIds = new Set();
     const chargingClipIds = new Set();
     let validityTickInterval = null;
@@ -3086,20 +3086,23 @@
         setAspectRatio(vr);
       }
       renderAdminModelMenus();
-      if (state.promptAttachments.length > 0) renderPromptAttachments();
+      if (state.promptAttachments.length > 0) recomposeAllAttachments();
       updatePromptPill();
       updateGenerateButtonState();
       if (currentSessionUser) syncProfileDetails(currentSessionUser);
     }
 
-    function setVideoSubMode(sub) {
-      state.videoSubMode = sub;
+    function setVideoSubMode(sub, skipRecompose = false) {
+      state.videoSubMode = sub === 'frames' ? 'frames' : 'ingredients';
       const frames = document.getElementById('submode-frames');
       const ing = document.getElementById('submode-ingredients');
       const activeCls = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium bg-[#f4f4f5] text-[#111113] transition';
       const inactiveCls = 'h-9 rounded-xl flex items-center justify-center gap-2 text-xs font-medium text-neutral-200 hover:text-white transition';
-      if (frames) frames.className = sub === 'frames' ? activeCls : inactiveCls;
-      if (ing) ing.className = sub === 'ingredients' ? activeCls : inactiveCls;
+      if (frames) frames.className = state.videoSubMode === 'frames' ? activeCls : inactiveCls;
+      if (ing) ing.className = state.videoSubMode === 'ingredients' ? activeCls : inactiveCls;
+      if (!skipRecompose && state.mode !== 'image' && state.promptAttachments.length > 0) {
+        recomposeAllAttachments();
+      }
     }
 
     function setVideoResolution(res) {
@@ -3169,7 +3172,7 @@
       document.getElementById('image-ratio-caret').style.transform = '';
     }
 
-    function setAspectRatio(ratio) {
+    function setAspectRatio(ratio, skipRecompose = false) {
       state.aspectRatio = ratio;
       if (state.mode === 'image') state.imageRatio = ratio;
       else if (ratio === '16:9' || ratio === '9:16') state.videoRatio = ratio;
@@ -3190,6 +3193,9 @@
       }
       renderImageRatioMenu();
       updatePromptPill();
+      if (!skipRecompose && state.mode !== 'image' && state.promptAttachments.length > 0) {
+        recomposeAllAttachments();
+      }
     }
 
     function setBatchCount(n) {
@@ -4146,6 +4152,14 @@
     }
 
     const MAX_REF_IMAGES = 4;
+    const _REF_IMG_EXT_RE = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i;
+
+    function isValidRefImageFile(file) {
+      if (!file) return false;
+      const mime = String(file.type || '').toLowerCase();
+      if (mime.startsWith('image/')) return true;
+      return _REF_IMG_EXT_RE.test(String(file.name || ''));
+    }
 
     function handleFileUploaded(event) {
       const files = Array.from((event.target && event.target.files) || []);
@@ -4154,77 +4168,399 @@
       event.target.value = '';
     }
 
-    function encodeRefImageFile(file) {
-      return new Promise((resolve, reject) => {
-        if (!file || !file.type || !file.type.startsWith('image/')) {
-          return reject(new Error('non-image'));
-        }
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('read-error'));
-        reader.onload = (ev) => {
-          const img = new Image();
-          img.onerror = () => reject(new Error('decode-error'));
-          img.onload = () => {
-            // 1. Crisp 640px JPEG for VPS server payload (compact for multi-image JSON)
-            const canvas = document.createElement('canvas');
-            const maxDim = 640;
-            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-            canvas.width = Math.max(1, Math.round(img.width * scale));
-            canvas.height = Math.max(1, Math.round(img.height * scale));
-            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-            const serverDataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    async function decodeImageFileUpright(file) {
+      // 1. Prefer EXIF-aware createImageBitmap (keeps mobile portrait photos upright!)
+      if (typeof createImageBitmap === 'function') {
+        try {
+          const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          if (bmp && bmp.width > 0 && bmp.height > 0) {
+            return { src: bmp, w: bmp.width, h: bmp.height, cleanup: () => { try { bmp.close(); } catch (e) {} } };
+          }
+          if (bmp) { try { bmp.close(); } catch (e) {} }
+        } catch (e) {}
+      }
 
-            // 2. Ultra-light 110px thumbnail for PocketBase project doc
-            const tCanvas = document.createElement('canvas');
-            const tScale = Math.min(1, 110 / Math.max(img.width, img.height));
-            tCanvas.width = Math.max(1, Math.round(img.width * tScale));
-            tCanvas.height = Math.max(1, Math.round(img.height * tScale));
-            tCanvas.getContext('2d').drawImage(img, 0, 0, tCanvas.width, tCanvas.height);
-            const thumbUrl = tCanvas.toDataURL('image/jpeg', 0.58);
-
-            resolve({ name: file.name, serverDataUrl, thumbUrl, w: canvas.width, h: canvas.height });
-          };
-          img.src = ev.target.result;
+      // 2. Fast ObjectURL Image decode fallback (low memory for 10MB+ phone photos)
+      const loadImgFromUrl = (url, revokeFn) => new Promise((resolve, reject) => {
+        const img = new Image();
+        let done = false;
+        const tid = setTimeout(() => {
+          if (done) return;
+          done = true;
+          if (revokeFn) revokeFn();
+          reject(new Error('decode-timeout'));
+        }, 12000);
+        img.onload = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(tid);
+          const w = img.naturalWidth || img.width || 0;
+          const h = img.naturalHeight || img.height || 0;
+          if (w < 1 || h < 1) {
+            if (revokeFn) revokeFn();
+            return reject(new Error('empty-dimensions'));
+          }
+          resolve({ src: img, w, h, cleanup: revokeFn || (() => {}) });
         };
-        reader.readAsDataURL(file);
+        img.onerror = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(tid);
+          if (revokeFn) revokeFn();
+          reject(new Error('decode-error'));
+        };
+        img.src = url;
       });
+
+      try {
+        const objUrl = URL.createObjectURL(file);
+        return await loadImgFromUrl(objUrl, () => { try { URL.revokeObjectURL(objUrl); } catch (e) {} });
+      } catch (objErr) {
+        // 3. Final FileReader fallback
+        const dataUrl = await new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = ev => resolve(String(ev.target.result || ''));
+          fr.onerror = () => reject(new Error('read-error'));
+          fr.readAsDataURL(file);
+        });
+        return await loadImgFromUrl(dataUrl, null);
+      }
+    }
+
+    function analyzeCanvasAlphaAndTone(canvas) {
+      try {
+        const sw = 24, sh = 24;
+        const c = document.createElement('canvas');
+        c.width = sw;
+        c.height = sh;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return { hasAlpha: false, bgFill: '#0e1015' };
+        ctx.drawImage(canvas, 0, 0, sw, sh);
+        const data = ctx.getImageData(0, 0, sw, sh).data;
+        let alphaPixels = 0;
+        let lumSum = 0;
+        let opaqueCount = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const a = data[i + 3];
+          if (a < 235) {
+            alphaPixels++;
+          } else {
+            lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            opaqueCount++;
+          }
+        }
+        const hasAlpha = alphaPixels > 4;
+        const avgLum = opaqueCount > 0 ? (lumSum / opaqueCount) : 128;
+        // Dark logo/cutout -> soft light backdrop; bright/photo cutout -> clean studio dark backdrop
+        const bgFill = (hasAlpha && avgLum < 85) ? '#f3f4f6' : '#0f1217';
+        return { hasAlpha, bgFill };
+      } catch (e) {
+        return { hasAlpha: false, bgFill: '#0f1217' };
+      }
+    }
+
+    function drawBlurredCoverBg(ctx, srcCanvas, dstW, dstH, bgFill) {
+      ctx.fillStyle = bgFill || '#0f1217';
+      ctx.fillRect(0, 0, dstW, dstH);
+      try {
+        const sw = srcCanvas.width;
+        const sh = srcCanvas.height;
+        const coverScale = Math.max(dstW / sw, dstH / sh);
+        const cw = sw * coverScale;
+        const ch = sh * coverScale;
+        const cx = (dstW - cw) / 2;
+        const cy = (dstH - ch) / 2;
+
+        // Two-step downscale blur (works identically on Chrome, Android WebView & iOS Safari without ctx.filter!)
+        const blurCanvas = document.createElement('canvas');
+        const bw = Math.max(8, Math.round(dstW / 24));
+        const bh = Math.max(8, Math.round(dstH / 24));
+        blurCanvas.width = bw;
+        blurCanvas.height = bh;
+        const bctx = blurCanvas.getContext('2d');
+        bctx.imageSmoothingEnabled = true;
+        bctx.imageSmoothingQuality = 'high';
+        const bScale = Math.max(bw / sw, bh / sh);
+        const bcw = sw * bScale;
+        const bch = sh * bScale;
+        bctx.drawImage(srcCanvas, (bw - bcw) / 2, (bh - bch) / 2, bcw, bch);
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(blurCanvas, 0, 0, bw, bh, 0, 0, dstW, dstH);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        ctx.fillRect(0, 0, dstW, dstH);
+        ctx.restore();
+        blurCanvas.width = 0;
+        blurCanvas.height = 0;
+      } catch (e) {
+        ctx.fillStyle = bgFill || '#0f1217';
+        ctx.fillRect(0, 0, dstW, dstH);
+      }
+    }
+
+    function encodeCanvasAdaptiveJpeg(canvas, maxDataUrlLen, startQ = 0.84, minQ = 0.68) {
+      let q = startQ;
+      let dataUrl = canvas.toDataURL('image/jpeg', q);
+      while (dataUrl.length > maxDataUrlLen && q > minQ) {
+        q = Math.max(minQ, q - 0.08);
+        dataUrl = canvas.toDataURL('image/jpeg', q);
+      }
+      if (dataUrl.length <= maxDataUrlLen) return { dataUrl, w: canvas.width, h: canvas.height };
+
+      // Gentle 0.75x downscale safety net if photo is extremely noisy/detailed
+      const sc = document.createElement('canvas');
+      sc.width = Math.max(256, Math.round(canvas.width * 0.75));
+      sc.height = Math.max(256, Math.round(canvas.height * 0.75));
+      const sctx = sc.getContext('2d');
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(canvas, 0, 0, sc.width, sc.height);
+      const smallerUrl = sc.toDataURL('image/jpeg', 0.76);
+      const outW = sc.width;
+      const outH = sc.height;
+      sc.width = 0;
+      sc.height = 0;
+      return { dataUrl: smallerUrl, w: outW, h: outH };
+    }
+
+    function composeRefAttachment(att, opts = {}) {
+      if (!att || !att.masterCanvas) return att;
+      const src = att.masterCanvas;
+      const sw = src.width;
+      const sh = src.height;
+      const srcRatio = sw / Math.max(1, sh);
+      const isImgMode = Boolean(opts.isImgMode);
+      const totalCount = Math.max(1, Number(opts.totalCount || 1));
+      const targetRatio = opts.targetRatio === '9:16' ? '9:16' : '16:9';
+      const subMode = opts.subMode === 'ingredients' ? 'ingredients' : 'frames';
+
+      const useExactVideoFrame = (!isImgMode && totalCount === 1 && subMode === 'frames');
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      let fitMode = 'Natural';
+      if (useExactVideoFrame) {
+        // Exact Google Flow standard HD frame size -> avoids odd-ratio Crop popup / rejection!
+        const dstW = targetRatio === '9:16' ? 720 : 1280;
+        const dstH = targetRatio === '9:16' ? 1280 : 720;
+        const dstRatio = dstW / dstH;
+        const ratioDiff = Math.max(srcRatio / dstRatio, dstRatio / srcRatio);
+        canvas.width = dstW;
+        canvas.height = dstH;
+
+        if (att.hasAlpha) {
+          ctx.fillStyle = att.bgFill || '#0f1217';
+          ctx.fillRect(0, 0, dstW, dstH);
+          const fit = Math.min(dstW / sw, dstH / sh);
+          const dw = Math.round(sw * fit);
+          const dh = Math.round(sh * fit);
+          ctx.drawImage(src, Math.round((dstW - dw) / 2), Math.round((dstH - dh) / 2), dw, dh);
+          fitMode = ratioDiff <= 1.15 ? 'Exact' : 'Smart Fit';
+        } else if (ratioDiff <= 1.15) {
+          // Close enough to 16:9 or 9:16 -> crisp full-bleed center cover
+          const cover = Math.max(dstW / sw, dstH / sh);
+          const dw = Math.round(sw * cover);
+          const dh = Math.round(sh * cover);
+          ctx.fillStyle = '#0e1015';
+          ctx.fillRect(0, 0, dstW, dstH);
+          ctx.drawImage(src, Math.round((dstW - dw) / 2), Math.round((dstH - dh) / 2), dw, dh);
+          fitMode = 'Full Frame';
+        } else {
+          // Different aspect ratio (1:1, 4:5, 3:4, 21:9, 8:1, wrong orientation) -> zero-crop blurred ambient fit!
+          drawBlurredCoverBg(ctx, src, dstW, dstH, att.bgFill);
+          const contain = Math.min(dstW / sw, dstH / sh);
+          const dw = Math.round(sw * contain);
+          const dh = Math.round(sh * contain);
+          ctx.drawImage(src, Math.round((dstW - dw) / 2), Math.round((dstH - dh) / 2), dw, dh);
+          fitMode = 'Smart Fit';
+        }
+      } else if (srcRatio > 2.4 || srcRatio < 0.42) {
+        // Extreme strip/banner (e.g. 8:1, 1:8) in Ingredients/Image mode -> contain safely onto balanced canvas
+        const dstW = srcRatio >= 1 ? 896 : 512;
+        const dstH = srcRatio >= 1 ? 512 : 896;
+        canvas.width = dstW;
+        canvas.height = dstH;
+        if (att.hasAlpha) {
+          ctx.fillStyle = att.bgFill || '#0f1217';
+          ctx.fillRect(0, 0, dstW, dstH);
+        } else {
+          drawBlurredCoverBg(ctx, src, dstW, dstH, att.bgFill);
+        }
+        const contain = Math.min(dstW / sw, dstH / sh);
+        const dw = Math.round(sw * contain);
+        const dh = Math.round(sh * contain);
+        ctx.drawImage(src, Math.round((dstW - dw) / 2), Math.round((dstH - dh) / 2), dw, dh);
+        fitMode = 'Balanced Fit';
+      } else {
+        // Keep natural proportions for Ingredients (2-4 refs) and Image generation refs
+        const maxSide = totalCount >= 2 ? 720 : 896;
+        const minTarget = 512;
+        const curMax = Math.max(sw, sh);
+        let scale = 1;
+        if (curMax > maxSide) scale = maxSide / curMax;
+        else if (curMax < minTarget) scale = Math.min(2.5, minTarget / curMax);
+        const outW = Math.max(128, Math.round(sw * scale));
+        const outH = Math.max(128, Math.round(sh * scale));
+        canvas.width = outW;
+        canvas.height = outH;
+        ctx.fillStyle = att.hasAlpha ? (att.bgFill || '#0f1217') : '#0e1015';
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.drawImage(src, 0, 0, outW, outH);
+        fitMode = curMax < minTarget ? 'Upscaled' : 'Natural';
+      }
+
+      const maxUrlLen = useExactVideoFrame ? 320000 : (totalCount >= 2 ? 175000 : 250000);
+      const enc = encodeCanvasAdaptiveJpeg(canvas, maxUrlLen, useExactVideoFrame ? 0.84 : 0.82, 0.68);
+      canvas.width = 0;
+      canvas.height = 0;
+
+      // Ultra-light thumbnail for PocketBase project doc
+      const tCanvas = document.createElement('canvas');
+      const tScale = Math.min(1, 110 / Math.max(enc.w, enc.h));
+      tCanvas.width = Math.max(1, Math.round(enc.w * tScale));
+      tCanvas.height = Math.max(1, Math.round(enc.h * tScale));
+      tCanvas.getContext('2d').drawImage(src, 0, 0, tCanvas.width, tCanvas.height);
+      const thumbUrl = tCanvas.toDataURL('image/jpeg', 0.58);
+      tCanvas.width = 0;
+      tCanvas.height = 0;
+
+      att.serverDataUrl = enc.dataUrl;
+      att.thumbUrl = thumbUrl;
+      att.w = enc.w;
+      att.h = enc.h;
+      att.fitMode = fitMode;
+      att._dirty = false;
+      return att;
+    }
+
+    function recomposeAllAttachments() {
+      const total = state.promptAttachments.length;
+      if (!total) {
+        renderPromptAttachments();
+        return;
+      }
+      const isImgMode = state.mode === 'image';
+      const targetRatio = state.aspectRatio === '9:16' ? '9:16' : '16:9';
+      const subMode = total >= 2 ? 'ingredients' : (state.videoSubMode === 'ingredients' ? 'ingredients' : 'frames');
+      state.promptAttachments.forEach(att => {
+        composeRefAttachment(att, { isImgMode, totalCount: total, targetRatio, subMode });
+      });
+      renderPromptAttachments();
+    }
+
+    async function encodeRefImageFile(file) {
+      if (!isValidRefImageFile(file)) {
+        throw new Error('non-image');
+      }
+      const decoded = await decodeImageFileUpright(file);
+      try {
+        const masterMax = 1280;
+        const scale = Math.min(1, masterMax / Math.max(decoded.w, decoded.h));
+        const mw = Math.max(1, Math.round(decoded.w * scale));
+        const mh = Math.max(1, Math.round(decoded.h * scale));
+        const masterCanvas = document.createElement('canvas');
+        masterCanvas.width = mw;
+        masterCanvas.height = mh;
+        const mctx = masterCanvas.getContext('2d');
+        mctx.imageSmoothingEnabled = true;
+        mctx.imageSmoothingQuality = 'high';
+        mctx.drawImage(decoded.src, 0, 0, mw, mh);
+
+        const tone = analyzeCanvasAlphaAndTone(masterCanvas);
+        return {
+          name: file.name || 'image.jpg',
+          origW: decoded.w,
+          origH: decoded.h,
+          hasAlpha: tone.hasAlpha,
+          bgFill: tone.bgFill,
+          masterCanvas,
+          serverDataUrl: '',
+          thumbUrl: '',
+          w: mw,
+          h: mh,
+          fitMode: 'Smart Fit',
+          _dirty: true
+        };
+      } finally {
+        if (typeof decoded.cleanup === 'function') decoded.cleanup();
+      }
+    }
+
+    function releaseAttachmentMemory(att) {
+      try {
+        if (att && att.masterCanvas) {
+          att.masterCanvas.width = 0;
+          att.masterCanvas.height = 0;
+          att.masterCanvas = null;
+        }
+      } catch (e) {}
     }
 
     async function addUploadedMediaPreviews(files) {
-      const list = Array.from(files || []).filter(f => f && f.type && f.type.startsWith('image/'));
+      const list = Array.from(files || []).filter(isValidRefImageFile);
       if (!list.length) {
-        showToast('Please attach image file(s) only');
+        showToast('অনুগ্রহ করে শুধু ছবি (JPG, PNG, WebP) ফাইল নির্বাচন করুন');
         return;
       }
       const remaining = Math.max(0, MAX_REF_IMAGES - state.promptAttachments.length);
       if (remaining <= 0) {
-        showToast(`Maximum ${MAX_REF_IMAGES} reference images allowed`);
+        showToast(`সর্বোচ্চ ${MAX_REF_IMAGES}টি রেফারেন্স ছবি অ্যাড করা যাবে`);
         return;
       }
+      const hadExisting = state.promptAttachments.length;
       const picked = list.slice(0, remaining);
       let added = 0;
+      const newlyAdded = [];
       for (const f of picked) {
         try {
           const item = await encodeRefImageFile(f);
           state.promptAttachments.push(item);
+          newlyAdded.push(item);
           added++;
-        } catch (e) {}
+        } catch (e) {
+          console.warn('Image decode skipped:', f && f.name, e);
+        }
       }
       if (added === 0) {
-        showToast('Could not read selected image(s)');
+        showToast('এই ছবির ফরম্যাট ব্রাউজার পড়তে পারেনি — JPG বা PNG ছবি দিন');
         return;
       }
+
+      let autoRatioNote = '';
       if (state.mode !== 'image') {
-        setVideoSubMode(state.promptAttachments.length >= 2 ? 'ingredients' : 'frames');
+        const totalNow = state.promptAttachments.length;
+        if (totalNow >= 2) {
+          setVideoSubMode('ingredients', true);
+        } else {
+          setVideoSubMode('frames', true);
+          // Auto-match 16:9 / 9:16 to first uploaded frame so portrait/landscape photos never trigger awkward mismatch!
+          if (hadExisting === 0 && newlyAdded[0]) {
+            const r = newlyAdded[0].origW / Math.max(1, newlyAdded[0].origH);
+            if (r < 0.85 && state.aspectRatio !== '9:16') {
+              setAspectRatio('9:16', true);
+              autoRatioNote = ' → 9:16 অটো-সেট';
+            } else if (r > 1.15 && state.aspectRatio !== '16:9') {
+              setAspectRatio('16:9', true);
+              autoRatioNote = ' → 16:9 অটো-সেট';
+            }
+          }
+        }
       }
-      renderPromptAttachments();
+
+      recomposeAllAttachments();
       const total = state.promptAttachments.length;
-      const truncated = list.length > picked.length ? ` (max ${MAX_REF_IMAGES})` : '';
+      const truncated = list.length > picked.length ? ` (সর্বোচ্চ ${MAX_REF_IMAGES})` : '';
+      const firstAtt = state.promptAttachments[0];
+      const fitTxt = (firstAtt && firstAtt.fitMode === 'Smart Fit') ? ' • Smart Fit' : '';
       showToast(state.mode === 'image'
-        ? `${total}/${MAX_REF_IMAGES} reference image${total > 1 ? 's' : ''} ready${truncated}`
+        ? `${total}/${MAX_REF_IMAGES}টি ছবি প্রস্তুত (${firstAtt ? firstAtt.w + '×' + firstAtt.h : ''})${truncated}`
         : (total >= 2
-            ? `${total}/${MAX_REF_IMAGES} refs attached — Ingredients mode${truncated}`
-            : `1/${MAX_REF_IMAGES} frame attached — Ready for Image-to-Video`));
+            ? `${total}/${MAX_REF_IMAGES}টি ছবি যুক্ত — Ingredients মোড${truncated}`
+            : `ফ্রেম প্রস্তুত (${firstAtt ? firstAtt.w + '×' + firstAtt.h : ''}${fitTxt})${autoRatioNote}`));
     }
 
     function addUploadedMediaPreview(file) {
@@ -4237,34 +4573,42 @@
       const total = state.promptAttachments.length;
       const subTag = state.mode === 'image'
         ? 'Image Ref'
-        : (total >= 2 ? 'Ingredient' : 'Frame');
-      list.innerHTML = state.promptAttachments.map((att, idx) => `
-        <div class="relative group flex items-center gap-2 bg-blue-950/40 border border-blue-400/35 rounded-xl p-1 pr-2">
-          <div class="relative shrink-0">
-            <img src="${att.serverDataUrl}" alt="${escHtml(att.name)}" class="w-9 h-9 rounded-lg object-cover" />
-            <span class="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-blue-500 text-white text-[9px] font-bold flex items-center justify-center shadow">${idx + 1}</span>
+        : (total >= 2 ? 'Ingredient' : (state.videoSubMode === 'ingredients' ? 'Ingredient' : 'Frame'));
+      list.innerHTML = state.promptAttachments.map((att, idx) => {
+        const thumbCls = att.h > att.w ? 'w-7 h-10' : (att.w === att.h ? 'w-9 h-9' : 'w-12 h-8');
+        const dimTxt = (att.w && att.h) ? `${att.w}×${att.h}` : '';
+        const modeTxt = att.fitMode && att.fitMode !== 'Natural' ? ` • ${att.fitMode}` : '';
+        const origTitle = `${att.name} (${att.origW || att.w}×${att.origH || att.h} → ${dimTxt})`;
+        return `
+        <div title="${escHtml(origTitle)}" class="relative group flex items-center gap-2 bg-blue-950/40 border border-blue-400/35 rounded-xl p-1 pr-2">
+          <div class="relative shrink-0 bg-black rounded-lg overflow-hidden flex items-center justify-center">
+            <img src="${att.serverDataUrl || att.thumbUrl}" alt="${escHtml(att.name)}" class="${thumbCls} rounded-lg object-contain" />
+            <span class="absolute top-0 left-0 w-4 h-4 rounded-br-md bg-blue-500 text-white text-[9px] font-bold flex items-center justify-center shadow">${idx + 1}</span>
           </div>
           <div class="min-w-0">
-            <div class="text-[10.5px] font-medium text-blue-200 truncate max-w-[110px]">${escHtml(att.name)}</div>
-            <div class="text-[9px] text-blue-300/80">${subTag} ${idx + 1}/${total}</div>
+            <div class="text-[10.5px] font-medium text-blue-200 truncate max-w-[115px]">${escHtml(att.name)}</div>
+            <div class="text-[9px] text-blue-300/85 whitespace-nowrap">${subTag} ${idx + 1}/${total} • ${dimTxt}${modeTxt}</div>
           </div>
           <button type="button" onclick="removePromptAttachment(${idx})" title="Remove" class="w-5 h-5 rounded-full bg-black/60 hover:bg-black text-white flex items-center justify-center text-[10px] ml-0.5 transition">×</button>
         </div>
-      `).join('');
+      `;
+      }).join('');
       updatePromptBarLayout();
     }
 
     function removePromptAttachment(idx) {
-      state.promptAttachments.splice(idx, 1);
+      const removed = state.promptAttachments.splice(idx, 1);
+      removed.forEach(releaseAttachmentMemory);
       if (state.mode !== 'image') {
-        setVideoSubMode(state.promptAttachments.length === 1 ? 'frames' : 'ingredients');
+        setVideoSubMode(state.promptAttachments.length === 1 ? 'frames' : 'ingredients', true);
       }
-      renderPromptAttachments();
+      recomposeAllAttachments();
     }
 
     function clearPromptAttachments() {
+      state.promptAttachments.forEach(releaseAttachmentMemory);
       state.promptAttachments = [];
-      setVideoSubMode('ingredients');
+      setVideoSubMode('ingredients', true);
       renderPromptAttachments();
     }
 
@@ -5218,6 +5562,9 @@
         return;
       }
 
+      if (state.promptAttachments.length > 0 && state.promptAttachments.some(a => !a.serverDataUrl || a._dirty)) {
+        recomposeAllAttachments();
+      }
       const allAtts = state.promptAttachments.slice(0, MAX_REF_IMAGES);
       const refPayloads = allAtts.map(a => a.serverDataUrl).filter(Boolean);
       const refThumbs = allAtts.map(a => a.thumbUrl).filter(Boolean);
@@ -5230,7 +5577,7 @@
         : (state.aspectRatio === '9:16' ? '9:16' : '16:9');
       const resolvedSubMode = isImgMode
         ? ''
-        : (refCount >= 2 ? 'ingredients' : (refCount === 1 ? 'frames' : (state.videoSubMode || 'ingredients')));
+        : (refCount >= 2 ? 'ingredients' : (refCount === 1 ? (state.videoSubMode === 'ingredients' ? 'ingredients' : 'frames') : (state.videoSubMode || 'ingredients')));
       const resolvedRes = isImgMode ? (state.imageResolution || '2k') : (state.videoResolution || '720p');
       const resolvedDur = isImgMode ? '' : (state.videoDuration || '8s');
       const resolvedThink = isImgMode ? (state.thinkingLevel || 'medium') : '';
@@ -5375,6 +5722,8 @@
         refImage: refPayloads[0] || '',
         refImages: refPayloads,
         refCount: refPayloads.length,
+        refNormalized: refPayloads.length > 0,
+        refTargetSize: (!isImgJob && refPayloads.length === 1 && first.videoSubMode === 'frames') ? (first.ratio === '9:16' ? '720x1280' : '1280x720') : '',
         aspectRatio: first.ratio || '16:9',
         model: isImgJob ? (first.model || 'Nano Banana 3') : DEFAULT_SERVER_VIDEO_MODEL,
         requestedModel: first.model || '',
@@ -5396,7 +5745,7 @@
         }
         const abCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         if (abCtrl) inFlightAbortControllers.set(jobId, abCtrl);
-        const abTimer = abCtrl ? setTimeout(() => abCtrl.abort(), refPayloads.length > 0 ? 35000 : 18000) : null;
+        const abTimer = abCtrl ? setTimeout(() => abCtrl.abort(), refPayloads.length > 0 ? 45000 : 18000) : null;
         try {
           const res = await fetch(`${workerBase}/api/v1/jobs`, {
             method: 'POST',
@@ -6552,6 +6901,23 @@
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           addUploadedMediaPreviews(e.dataTransfer.files);
         }
+      });
+    }
+
+    const _promptInpPaste = document.getElementById('prompt-input');
+    if (_promptInpPaste) {
+      _promptInpPaste.addEventListener('paste', (e) => {
+        try {
+          const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+          const imgFiles = items
+            .filter(it => it.kind === 'file' && String(it.type || '').startsWith('image/'))
+            .map(it => it.getAsFile())
+            .filter(Boolean);
+          if (imgFiles.length > 0) {
+            e.preventDefault();
+            addUploadedMediaPreviews(imgFiles);
+          }
+        } catch (err) {}
       });
     }
 
