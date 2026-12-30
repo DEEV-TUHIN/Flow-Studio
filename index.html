@@ -1021,6 +1021,14 @@
           </div>
         </div>
 
+        <!-- GLOBAL SERVER IP (PROXY) ON/OFF TOGGLE -->
+        <button type="button" id="dock-ip-toggle-btn" onclick="toggleServerIpFromDock()"
+          class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-300 text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer"
+          title="সার্ভার IP (প্রক্সি) চালু/বন্ধ — একজন অন করলেই সবার জন্য চালু হবে">
+          <span id="dock-ip-dot" class="w-2 h-2 rounded-full bg-zinc-500 shrink-0"></span>
+          <span id="dock-ip-label">IP: --</span>
+        </button>
+
         <!-- CREDITS -->
         <button type="button" onclick="toggleProfilePopover(event)" class="flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-amber-300 font-medium shrink-0 transition" title="View Account Credits">
           <span>💎</span>
@@ -1259,7 +1267,7 @@
   <script>
     const DEFAULT_VPS_WORKER_URL = 'https://15-235-246-137.sslip.io';
     const DEFAULT_SERVER_VIDEO_MODEL = 'Veo 3.1 - Lite [Lower Priority]';
-    const APP_VERSION = '2026.12.30.v19';
+    const APP_VERSION = '2026.12.30.v20';
     const refundingClipIds = new Set();
     const chargingClipIds = new Set();
     let validityTickInterval = null;
@@ -2681,7 +2689,212 @@
       localStorage.setItem('flow_preferred_slot', String(slotNum));
       assignedStreamUrl = (liveProxySlots[slotNum] && liveProxySlots[slotNum].url) || DEFAULT_VPS_WORKER_URL;
       if (currentSessionUser) syncProfileDetails(currentSessionUser);
+      renderDockIpButton();
+      fetchPublicIpStatus(false);
       showToast(`Switched to Server ${slotNum}`);
+    }
+
+    /* ================= GLOBAL SERVER IP ON/OFF TOGGLE (NO SECRETS EXPOSED) ================= */
+    const publicIpState = {
+      1: { configured: false, enabled: false, active: false, cooldownUntil: 0 },
+      2: { configured: false, enabled: false, active: false, cooldownUntil: 0 },
+      3: { configured: false, enabled: false, active: false, cooldownUntil: 0 }
+    };
+    let publicIpUnsubscribe = null;
+    let publicIpPollTimer = null;
+    let isTogglingServerIp = false;
+    let publicIpApiAvailable = true;
+
+    function getActiveSlotIpState() {
+      const n = (assignedSlotNumber >= 1 && assignedSlotNumber <= 3) ? assignedSlotNumber : 1;
+      return publicIpState[n] || { configured: false, enabled: false, active: false, cooldownUntil: 0 };
+    }
+
+    function renderDockIpButton() {
+      const btn = document.getElementById('dock-ip-toggle-btn');
+      const dot = document.getElementById('dock-ip-dot');
+      const lbl = document.getElementById('dock-ip-label');
+      if (!btn || !dot || !lbl) return;
+
+      const slotNum = (assignedSlotNumber >= 1 && assignedSlotNumber <= 3) ? assignedSlotNumber : 1;
+      const st = getActiveSlotIpState();
+
+      if (isTogglingServerIp) {
+        btn.disabled = true;
+        btn.className = 'flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-amber-950/70 border border-amber-500/45 text-amber-200 text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-wait';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0';
+        lbl.textContent = 'IP: ...';
+        btn.title = `Server ${slotNum}-এ IP পরিবর্তন হচ্ছে...`;
+        return;
+      }
+
+      btn.disabled = false;
+      if (!publicIpApiAvailable) {
+        btn.className = 'flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-400 text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-zinc-500 shrink-0';
+        lbl.textContent = 'IP: --';
+        btn.title = 'VPS IP টগল API এখনো আপডেট করা হয়নি';
+        return;
+      }
+      if (!st.configured) {
+        btn.className = 'flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-400 text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-zinc-500 shrink-0';
+        lbl.textContent = 'IP: OFF';
+        btn.title = `Server ${slotNum}-এ অ্যাডমিন এখনো কোনো IP সেট করেননি`;
+        return;
+      }
+      if (st.enabled || st.active) {
+        btn.className = 'flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-950/80 hover:bg-emerald-900/80 border border-emerald-500/50 text-emerald-300 text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0';
+        lbl.textContent = 'IP: ON';
+        btn.title = `Server ${slotNum} IP চালু আছে (ক্লিক করে বন্ধ করুন — সবার জন্য বন্ধ হবে)`;
+      } else {
+        btn.className = 'flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-amber-500/35 text-amber-200 text-[11px] font-semibold whitespace-nowrap shrink-0 transition cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-zinc-400 shrink-0';
+        lbl.textContent = 'IP: OFF';
+        btn.title = `Server ${slotNum} IP বন্ধ আছে — High Demand বা Unusual Activity হলে ক্লিক করে চালু করুন`;
+      }
+    }
+
+    function applyPublicIpMapFromServer(slotsObj) {
+      if (!slotsObj || typeof slotsObj !== 'object') return;
+      for (const n of [1, 2, 3]) {
+        const s = slotsObj[n] || slotsObj[String(n)];
+        if (!s || typeof s !== 'object') continue;
+        const coolSec = Math.max(0, Number(s.cooldownLeftSec || 0));
+        publicIpState[n] = {
+          configured: Boolean(s.configured),
+          enabled: Boolean(s.enabled),
+          active: Boolean(s.active),
+          cooldownUntil: coolSec > 0 ? (Date.now() + coolSec * 1000) : 0
+        };
+      }
+      publicIpApiAvailable = true;
+      renderDockIpButton();
+    }
+
+    async function fetchPublicIpStatus(forceToast = false) {
+      const workerBase = normalizeWorkerUrl(assignedStreamUrl);
+      try {
+        const r = await fetchWithTimeout(`${workerBase}/api/v1/ip-status`, { cache: 'no-store' }, 7000);
+        if (r.status === 404) {
+          publicIpApiAvailable = false;
+          renderDockIpButton();
+          return false;
+        }
+        if (!r.ok) return false;
+        const d = await r.json().catch(() => null);
+        if (d && d.ok && d.slots) {
+          applyPublicIpMapFromServer(d.slots);
+          if (forceToast) showToast('Server IP স্ট্যাটাস আপডেট হয়েছে');
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function startPublicIpSync() {
+      if (publicIpUnsubscribe) { try { publicIpUnsubscribe(); } catch (e) {} publicIpUnsubscribe = null; }
+      if (publicIpPollTimer) { clearInterval(publicIpPollTimer); publicIpPollTimer = null; }
+
+      // Real-time sync across all customers via non-sensitive boolean flags only (zero credentials/IPs in DB!)
+      publicIpUnsubscribe = db.collection('settings').doc('public_ip_state').onSnapshot(doc => {
+        if (!doc.exists) return;
+        const d = doc.data() || {};
+        for (const n of [1, 2, 3]) {
+          const hasFlag = (typeof d[`s${n}Enabled`] === 'boolean') || (typeof d[`s${n}Configured`] === 'boolean');
+          if (!hasFlag) continue;
+          publicIpState[n] = {
+            configured: typeof d[`s${n}Configured`] === 'boolean' ? d[`s${n}Configured`] : publicIpState[n].configured,
+            enabled: typeof d[`s${n}Enabled`] === 'boolean' ? d[`s${n}Enabled`] : publicIpState[n].enabled,
+            active: typeof d[`s${n}Enabled`] === 'boolean' ? d[`s${n}Enabled`] : publicIpState[n].active,
+            cooldownUntil: publicIpState[n].cooldownUntil || 0
+          };
+        }
+        renderDockIpButton();
+      }, err => console.warn('public_ip_state error:', err));
+
+      fetchPublicIpStatus(false);
+      publicIpPollTimer = setInterval(() => {
+        if (!document.hidden && currentSessionUser) fetchPublicIpStatus(false);
+      }, 30000);
+    }
+
+    function stopPublicIpSync() {
+      if (publicIpUnsubscribe) { try { publicIpUnsubscribe(); } catch (e) {} publicIpUnsubscribe = null; }
+      if (publicIpPollTimer) { clearInterval(publicIpPollTimer); publicIpPollTimer = null; }
+      isTogglingServerIp = false;
+    }
+
+    async function toggleServerIpFromDock() {
+      if (isTogglingServerIp || !currentSessionUser) return;
+      const slotNum = (assignedSlotNumber >= 1 && assignedSlotNumber <= 3) ? assignedSlotNumber : 1;
+      const cur = getActiveSlotIpState();
+
+      if (cur.cooldownUntil && Date.now() < cur.cooldownUntil) {
+        const waitSec = Math.max(1, Math.ceil((cur.cooldownUntil - Date.now()) / 1000));
+        showToast(`অনুগ্রহ করে ${waitSec} সেকেন্ড পর আবার চেষ্টা করুন`);
+        return;
+      }
+
+      const nextEnabled = !(cur.enabled || cur.active);
+      const workerBase = normalizeWorkerUrl(assignedStreamUrl);
+      isTogglingServerIp = true;
+      renderDockIpButton();
+
+      try {
+        const r = await fetchWithTimeout(`${workerBase}/api/v1/ip-toggle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slot: slotNum, enabled: nextEnabled })
+        }, 35000);
+
+        if (r.status === 404) {
+          publicIpApiAvailable = false;
+          showToast('VPS-এ IP টগল সিস্টেম এখনো ইনস্টল করা হয়নি — অ্যাডমিনকে জানান।');
+          return;
+        }
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) {
+          if (d && d.cooldownLeftSec) {
+            publicIpState[slotNum].cooldownUntil = Date.now() + Number(d.cooldownLeftSec) * 1000;
+          }
+          showToast(d.error || `Server ${slotNum} IP পরিবর্তন ব্যর্থ হয়েছে`);
+          await fetchPublicIpStatus(false);
+          return;
+        }
+
+        publicIpApiAvailable = true;
+        if (d.slots) {
+          applyPublicIpMapFromServer(d.slots);
+        } else {
+          publicIpState[slotNum] = {
+            configured: Boolean(d.configured !== false),
+            enabled: Boolean(d.enabled),
+            active: Boolean(d.active),
+            cooldownUntil: d.cooldownLeftSec ? (Date.now() + Number(d.cooldownLeftSec) * 1000) : (Date.now() + 20000)
+          };
+        }
+
+        // Broadcast non-sensitive boolean state to ALL other customers immediately via PocketBase
+        const pbPatch = { updatedAt: Date.now(), updatedSlot: slotNum };
+        for (const n of [1, 2, 3]) {
+          pbPatch[`s${n}Configured`] = Boolean(publicIpState[n].configured);
+          pbPatch[`s${n}Enabled`] = Boolean(publicIpState[n].enabled);
+        }
+        db.collection('settings').doc('public_ip_state').set(pbPatch, { merge: true }).catch(() => {});
+
+        showToast(publicIpState[slotNum].enabled
+          ? `Server ${slotNum} IP চালু হয়েছে — এখন সব গ্রাহকের জন্য সক্রিয়!`
+          : `Server ${slotNum} IP বন্ধ করা হয়েছে (Direct মোড)।`);
+      } catch (err) {
+        showToast(err && err.name === 'AbortError'
+          ? 'সার্ভার সাড়া দিতে দেরি করছে — কয়েক সেকেন্ড পর আবার দেখুন'
+          : 'IP টগল সংযোগ ব্যর্থ হয়েছে');
+      } finally {
+        isTogglingServerIp = false;
+        renderDockIpButton();
+      }
     }
 
     /* ================= ADMIN PANEL AI MODELS, CREDIT COST & PACKAGE SYNC ================= */
@@ -3430,6 +3643,7 @@
       document.getElementById('server-selector').value = String(assignedSlotNumber);
       syncModelsDropdown(user);
       syncProfileDetails(user);
+      startPublicIpSync();
       listenToCustomerProjects(user.id);
       renderImageRatioMenu();
 
@@ -5718,6 +5932,8 @@
         clipIds,
         batchCount,
         serverSlot: first.serverSlot || assignedSlotNumber,
+        preferredSlot: first.serverSlot || assignedSlotNumber,
+        autoFailover: true,
         prompt: String(first.prompt || '').replace(/\s+/g, ' ').trim(),
         refImage: refPayloads[0] || '',
         refImages: refPayloads,
@@ -5767,6 +5983,9 @@
           inFlightDispatches.delete(jobId);
           if (!res.ok || !data.jobId) {
             throw new Error(data.error || `VPS Worker HTTP ${res.status}`);
+          }
+          if (data.slot && Number(data.slot) !== Number(first.serverSlot || assignedSlotNumber)) {
+            showToast(`Server ${first.serverSlot || assignedSlotNumber} ব্যস্ত থাকায় Server ${data.slot}-এ অটো-সুইচ হয়েছে!`);
           }
           startBatchJobPolling(workerBase, projId, data.jobId, clipIds, clipsBatch.map(c => Number(c.batchIndex || 1)));
           return;
@@ -6794,6 +7013,7 @@
       if (modelsUnsubscribe) modelsUnsubscribe();
       if (modelControlsUnsubscribe) modelControlsUnsubscribe();
       if (resellerPkgUnsubscribe) resellerPkgUnsubscribe();
+      stopPublicIpSync();
       modelsUnsubscribe = null;
       modelControlsUnsubscribe = null;
       resellerPkgUnsubscribe = null;
